@@ -50,7 +50,7 @@ rm -rf /tmp/$version/piwigo/.git
 
 cd plugins
 
-for plugin in TakeATour AdminTools LocalFilesEditor LanguageSwitch
+for plugin in LocalFilesEditor
 do
   cd /tmp/$version/piwigo/plugins
 
@@ -79,7 +79,7 @@ done
 # | themes                                                                   |
 # +--------------------------------------------------------------------------+
 
-for theme in modus elegant smartpocket
+for theme in modus
 do
   cd /tmp/$version/piwigo/themes
 
@@ -130,6 +130,7 @@ zip -q -r $name-nochmod.zip piwigo
 # | permissions + zip 2                                                      |
 # +--------------------------------------------------------------------------+
 
+chmod -R g-w piwigo
 chmod -R a+w piwigo/local
 chmod a+w piwigo/_data
 chmod a+w piwigo/upload

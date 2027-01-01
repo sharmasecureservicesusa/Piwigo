@@ -30,6 +30,31 @@ check_input_parameter('page', $_GET, false, '/^[a-zA-Z\d_-]+$/');
 check_input_parameter('section', $_GET, false, '/^[a-z]+[a-z_\/-]*(\.php)?$/i');
 
 // +-----------------------------------------------------------------------+
+// | Filesystem checks                                                     |
+// +-----------------------------------------------------------------------+
+
+if ($conf['fs_quick_check_period'] > 0)
+{
+  $perform_fsqc = false;
+  if (isset($conf['fs_quick_check_last_check']))
+  {
+    if (strtotime($conf['fs_quick_check_last_check']) < strtotime($conf['fs_quick_check_period'].' seconds ago'))
+    {
+      $perform_fsqc = true;
+    }
+  }
+  else
+  {
+    $perform_fsqc = true;
+  }
+
+  if ($perform_fsqc)
+  {
+    fs_quick_check();
+  }
+}
+
+// +-----------------------------------------------------------------------+
 // | Direct actions                                                        |
 // +-----------------------------------------------------------------------+
 
@@ -44,7 +69,7 @@ if (isset($_GET['plugins_new_order']))
 if (isset($_GET['change_theme']))
 {
   $admin_themes = array('roma', 'clear');
-  $admin_theme_array = array($conf['admin_theme']);
+  $admin_theme_array = array(userprefs_get_param('admin_theme', 'clear'));
   $result = array_diff(
       $admin_themes,
       $admin_theme_array
@@ -54,7 +79,7 @@ if (isset($_GET['change_theme']))
       $result
     );
 
-  conf_update_param('admin_theme', $new_admin_theme);
+  userprefs_update_param('admin_theme', $new_admin_theme);
 
   $url_params = array();
   foreach (array('page', 'tab', 'section') as $url_param)
@@ -104,6 +129,12 @@ $change_theme_url.= 'change_theme=1';
 if (isset($_GET['page']) and preg_match('/^plugin-([^-]*)(?:-(.*))?$/', $_GET['page'], $matches))
 {
   $_GET['page'] = 'plugin';
+
+  if (preg_match('/^piwigo_(videojs|openstreetmap)$/', $matches[1]))
+  {
+    $matches[1] = str_replace('_', '-', $matches[1]);
+  }
+
   $_GET['section'] = $matches[1].'/admin.php';
   if (isset($matches[2]))
   {
@@ -181,7 +212,7 @@ $template->assign(
     'U_CONFIG_LANGUAGES' => $link_start.'languages',
     'U_CONFIG_THEMES'=> $link_start.'themes',
     'U_CATEGORIES'=> $link_start.'cat_list',
-    'U_CAT_MOVE'=> $link_start.'cat_move',
+    'U_ALBUMS'=> $link_start.'albums',
     'U_CAT_OPTIONS'=> $link_start.'cat_options',
     'U_CAT_SEARCH'=> $link_start.'cat_search',
     'U_CAT_UPDATE'=> $link_start.'site_update&amp;site=1',
@@ -189,6 +220,7 @@ $template->assign(
     'U_RECENT_SET'=> $link_start.'batch_manager&amp;filter=prefilter-last_import',
     'U_BATCH'=> $link_start.'batch_manager',
     'U_TAGS'=> $link_start.'tags',
+    'U_PEOPLE' => $link_start.'people',
     'U_USERS'=> $link_start.'user_list',
     'U_GROUPS'=> $link_start.'group_list',
     'U_RETURN'=> get_gallery_home_url(),
@@ -197,13 +229,18 @@ $template->assign(
     'U_PLUGINS'=> $link_start.'plugins',
     'U_ADD_PHOTOS' => $link_start.'photos_add',
     'U_CHANGE_THEME' => $change_theme_url,
-    'U_UPDATES' => $link_start.'updates',
     'ADMIN_PAGE_TITLE' => 'Piwigo Administration Page',
+    'ADMIN_PAGE_OBJECT_ID' => '',
     'U_SHOW_TEMPLATE_TAB' => $conf['show_template_in_side_menu'],
     'SHOW_RATING' => $conf['rate'],
     )
   );
-  
+
+if ($conf['enable_core_update'])
+{
+  $template->assign('U_UPDATES', $link_start.'updates');
+}
+
 if ($conf['activate_comments'])
 {
   $template->assign('U_COMMENTS', $link_start.'comments');
@@ -239,6 +276,13 @@ if ($nb_photos_in_caddie > 0)
       'U_CADDIE' => $link_start.'batch_manager&amp;filter=prefilter-caddie',
       )
     );
+} else {
+  $template->assign(
+    array(
+      'NB_PHOTOS_IN_CADDIE' => 0,
+      'U_CADDIE' => '',
+      )
+    );
 }
 
 // any photos with no md5sum ?
@@ -252,18 +296,21 @@ if (in_array($page['page'], array('site_update', 'batch_manager')))
   }
 }
 
-// any orphan photo?
-$nb_orphans = count(get_orphans());
+// only calculate number of orphans on all pages if the number of images is "not huge"
+$page['nb_orphans'] = 0;
 
-if ($nb_orphans > 0)
+list($page['nb_photos_total']) = pwg_db_fetch_row(pwg_query('SELECT COUNT(*) FROM '.IMAGES_TABLE));
+if ($page['nb_photos_total'] < 100000) // 100k is already a big gallery
 {
-  $template->assign(
-    array(
-      'NB_ORPHANS' => $nb_orphans,
-      'U_ORPHANS' => $link_start.'batch_manager&amp;filter=prefilter-no_album',
-      )
-    );
+  $page['nb_orphans'] = count_orphans();
 }
+
+$template->assign(
+  array(
+    'NB_ORPHANS' => $page['nb_orphans'],
+    'U_ORPHANS' => $link_start.'batch_manager&amp;filter=prefilter-no_album',
+    )
+  );
 
 // +-----------------------------------------------------------------------+
 // | Refresh permissions                                                   |
@@ -280,7 +327,7 @@ if (
     or ( !empty($_POST) and in_array($page['page'],
         array(
           'album',        // public/private; lock/unlock, permissions
-          'cat_move',
+          'albums',
           'cat_options',  // public/private; lock/unlock
           'user_list',    // group assoc; user level
           'user_perm',
@@ -291,6 +338,68 @@ if (
 {
   invalidate_user_cache();
 }
+
+$show_whats_new = false;
+
+$whats_new_major_version = get_branch_from_version(PHPWG_VERSION);
+
+if (userprefs_get_param('show_whats_new_'.$whats_new_major_version, true) and pwg_is_dbconf_writeable())
+{
+  if ($user['registration_date'] > $conf['last_major_update'])
+  {
+    userprefs_update_param('show_whats_new_'.$whats_new_major_version, false);
+  }
+  else
+  {
+    // purge old whats_new_*
+    if (isset($user['preferences']))
+    {
+      $userprefs_params_to_delete = array();
+
+      foreach (array_keys($user['preferences']) as $pref_param)
+      {
+        if (preg_match('/^show_whats_new_/', $pref_param) and 'show_whats_new_'.$whats_new_major_version != $pref_param)
+        {
+          $userprefs_params_to_delete[] = $pref_param;
+        }
+      }
+
+      if (count($userprefs_params_to_delete) > 0)
+      {
+        userprefs_delete_param($userprefs_params_to_delete);
+      }
+    }
+
+    $show_whats_new = true;
+  }
+}
+
+$release_note_url = PHPWG_URL.'/releases/'.$whats_new_major_version.'.0.0';
+
+$whats_new_imgs = array(
+  '1' => 'https://ressources.piwigo.com/uploads/c/v/7/cv7jpz6hf8//2026/12/22/20261222131138-df42d7a7.webp',
+  '2' => 'https://ressources.piwigo.com/uploads/c/v/7/cv7jpz6hf8//2026/12/22/20261222131139-31a12439.webp',
+  '3' => 'https://ressources.piwigo.com/uploads/c/v/7/cv7jpz6hf8//2026/12/22/20261222131139-f8ac68aa.webp',
+  '4' => 'https://ressources.piwigo.com/uploads/c/v/7/cv7jpz6hf8//2026/12/22/20261222131139-d6403489.webp',
+);
+
+//If last major update conf is less than a month old then display bell for whats new popin
+$display_bell = false;
+if (strtotime($conf['last_major_update']) > strtotime('1 month ago'))
+{
+  $display_bell = true;
+}
+
+$template->assign(
+  array(
+  'SHOW_WHATS_NEW' => $show_whats_new,
+  'WHATS_NEW_MAJOR_VERSION' => $whats_new_major_version,
+  'RELEASE_NOTE_URL' => $release_note_url,
+  'WHATS_NEW_IMGS' => $whats_new_imgs,
+  'DISPLAY_BELL' => $display_bell,
+  'PWG_TOKEN' => get_pwg_token(),
+  )
+);
 
 // +-----------------------------------------------------------------------+
 // | Include specific page                                                 |
@@ -317,4 +426,5 @@ flush_page_messages();
 $template->pparse('admin');
 
 include(PHPWG_ROOT_PATH.'include/page_tail.php');
+
 ?>

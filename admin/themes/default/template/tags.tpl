@@ -5,11 +5,13 @@ var str_delete = '{'Delete tag "%s"?'|@translate}';
 var str_delete_tags = '{'Delete tags \{%s\}?'|@translate}';
 var str_yes_delete_confirmation = "{'Yes, delete'|@translate}";
 var str_no_delete_confirmation = "{"No, I have changed my mind"|@translate}";
+var str_yes_rename_confirmation = "{'Yes, rename'|@translate}";
 var str_tag_deleted = '{'Tag "%s" succesfully deleted'|@translate}';
 var str_tags_deleted = '{'Tags \{%s\} succesfully deleted'|@translate}';
 var str_already_exist = '{'Tag "%s" already exists'|@translate}';
 var str_tag_created = '{'Tag "%s" created'|@translate}';
 var str_tag_renamed = '{'Tag "%s1" renamed in "%s2"'|@translate}';
+var str_tag_rename = '{'Rename "%s"'|@translate}';
 var str_delete_orphan_tags = '{'Delete orphan tags ?'|@translate}';
 var str_orphan_tags = '{'You have %s1 orphan : %s2'|@translate}';
 var str_delete_them = '{'Delete them'|@translate}';
@@ -27,6 +29,11 @@ var str_selection_done = '{'The %d tags on this page are selected'|@translate}';
 var str_tag_selected = '{'<b>%d</b> tag selected'|@translate}';
 var str_tags_found = '{'<b>%d</b> tags found'|@translate}';
 var str_tag_found = '{'<b>%d</b> tag found'|@translate}';
+
+$(document).ready(function() {
+  $("h1").append('<span class="badge-number">{$total}</span>');
+});
+
 {/footer_script}
 
 {combine_script id='common' load='footer' path='admin/themes/default/js/common.js'}
@@ -37,13 +44,19 @@ var str_tag_found = '{'<b>%d</b> tag found'|@translate}';
 {combine_script id='tags' load='footer' path='admin/themes/default/js/tags.js'}
 {combine_script id='jquery.cookie' path='themes/default/js/jquery.cookie.js' load='footer'}
 
+{footer_script}
+if (!$.cookie("pwg_tags_per_page")) {
+  $.cookie("pwg_tags_per_page", "100");
+}
+{/footer_script}
+
 <meta http-equiv='cache-control' content='no-cache'>
 <meta http-equiv='expires' content='0'>
 <meta http-equiv='pragma' content='no-cache'>
 
 {function name=tagContent}
 {function tagContent}
-    <p class='tag-name'>{$tag_name}</p>
+    <p class='tag-name {($tag_raw_name !== $tag_name) ? 'icon-globe' : ''}' data-rawname="{$tag_raw_name}">{$tag_name}</p>
     <a class="icon-ellipsis-vert showOptions"></a>
     <div class="tag-dropdown-block dropdown">
       <div class="dropdown-content">
@@ -61,20 +74,8 @@ var str_tag_found = '{'<b>%d</b> tag found'|@translate}';
     <span class="select-checkbox">
       <i class="icon-ok"> </i>
     </span>
-    <div class="tag-rename">
-      <form>
-        <input type="text" class="tag-name-editable" value="{$tag_name}">
-        <input type="submit" hidden>
-      </form>
-      <span class="icon-ok validate"></span>
-      <span class="icon-cancel"></span>
-    </div>
 {/function}
 {/function}
-
-<div class="titrePage">
-  <h2>{'Tag Manager'|@translate} <span class="badge-number"> {$total}</span> </h2>
-</div>
 
 <div class="selection-mode-group-manager">
   <label class="switch">
@@ -122,7 +123,7 @@ var str_tag_found = '{'<b>%d</b> tag found'|@translate}';
   </div>
   <form id='add-tag' class='not-in-selection-mode'>
     <span class='icon-cancel-circled'></span>
-    <label class='add-tag-label icon-plus-circled'>
+    <label class='add-tag-label icon-plus-circled {if $total == 0} head-button-1 {else} head-button-2 {/if}'>
       <p>{'Add a tag'|@translate}</p>
       <div class='add-tag-container'>
         <input type='text' id='add-tag-input' placeholder="{'New tag'|@translate}">
@@ -138,10 +139,10 @@ var str_tag_found = '{'<b>%d</b> tag found'|@translate}';
     <a id="selectInvert">{'Invert'|@translate}</a> 
   </div>
   {if $warning_tags != ""}
-  <div class='tag-warning tag-info icon-attention not-in-selection-mode'><p> {$warning_tags} </p></div>
+  <div class='info-warning tag-info icon-attention not-in-selection-mode'><p> {$warning_tags} </p></div>
   {/if}
-  <div class='tag-message tag-info icon-ok not-in-selection-mode' {if $message_tags != ""}style='display:flex'{/if}> <p> {$message_tags} </p> </div>
-  <div class='tag-error tag-info icon-cancel not-in-selection-mode'> <p> </p> </div>
+  <div class='info-message tag-info  icon-ok not-in-selection-mode' {if $message_tags != ""}style='display:flex'{/if}> <p> {$message_tags} </p> </div>
+  <div class='info-error tag-info icon-cancel not-in-selection-mode'> <p> </p> </div>
 </div>
 <div class="pageLoad">
   <i class='icon-spin6 animate-spin'> </i>
@@ -151,16 +152,64 @@ var str_tag_found = '{'<b>%d</b> tag found'|@translate}';
   <div></div> <a></a>
 </div>
 
+<div id="RenameTag" class="RenameTagPopIn">
+  <div class="RenameTagPopInContainer">
+    <a class="icon-cancel ClosePopIn"></a>
+    
+    <div class="AddIconContainer">
+      <span class="AddIcon icon-blue icon-tags"></span>
+    </div>
+    <div class="AddIconTitle">
+      <span>{'Rename "%s"'|@translate}</span>
+    </div>
+    <div class="RenameTagInputContainer">
+      <label class="tag-property-label TagRenameLabelUsername">{'Tag name'|@translate}
+        <input type="text" class="tag-property-input"/> 
+      </label>
+    </div>
+
+    <div class="TagErrors icon-cancel">
+    </div>
+
+    <div class="TagSubmitOptions">
+      <div class="TagSubmit">
+        <span>{'Rename Tag'|@translate}</span>
+      </div>
+
+      <div class="TagLoading">
+        <i class='icon-spin6 animate-spin'></i>
+      </div>
+
+      <div class="TagCancel">
+        <span>{'Cancel'|@translate}</span>
+      </div>
+    </div>
+  </div>
+</div>
+
 <div class='tag-container' data-tags='{$data|@json_encode|escape:html}' data-per_page={$per_page}>
   {foreach from=$first_tags item=tag}
   <div class='tag-box' data-id='{$tag.id}' data-selected='0'>
+  {if isset($tag.counter)}
     {tagContent 
         tag_name = $tag.name
         tag_U_VIEW = 'index.php?/tags/%s-%s'|@sprintf:$tag['id']:$tag['url_name']
         tag_U_EDIT = 'admin.php?page=batch_manager&amp;filter=tag-%s'|@sprintf:$tag['id']
         has_image = ($tag.counter > 0)
         tag_count = $tag.counter
+        tag_raw_name = $tag.raw_name
       }
+  {else}
+    {tagContent 
+        tag_name = $tag.name
+        tag_U_VIEW = 'index.php?/tags/%s-%s'|@sprintf:$tag['id']:$tag['url_name']
+        tag_U_EDIT = 'admin.php?page=batch_manager&amp;filter=tag-%s'|@sprintf:$tag['id']
+        has_image = false
+        tag_count = 0
+        tag_raw_name = $tag.raw_name
+      }
+  {/if}
+
   </div>
   {/foreach}
 </div>
@@ -169,22 +218,22 @@ var str_tag_found = '{'<b>%d</b> tag found'|@translate}';
   <div class="pagination-per-page">
     <span class="thumbnailsActionsShow" style="font-weight: bold;">{'Display'|@translate}</span>
     <a id="100"
-  {if $smarty.cookies.pwg_tags_per_page == 100 || !$smarty.cookies.pwg_tags_per_page} 
+  {if !isset($smarty.cookies.pwg_tags_per_page) || !$smarty.cookies.pwg_tags_per_page || $smarty.cookies.pwg_tags_per_page == 100} 
     class="selected"
   {/if}
     >100</a>
     <a id="200"
-  {if $smarty.cookies.pwg_tags_per_page == 200} 
+  {if isset($smarty.cookies.pwg_tags_per_page) && $smarty.cookies.pwg_tags_per_page == 200} 
     class="selected"
   {/if}
     >200</a>
     <a id="500"
-  {if $smarty.cookies.pwg_tags_per_page == 500} 
+  {if isset($smarty.cookies.pwg_tags_per_page) && $smarty.cookies.pwg_tags_per_page == 500} 
     class="selected"
   {/if}
     >500</a>
     <a id="1000"
-  {if $smarty.cookies.pwg_tags_per_page == 1000} 
+  {if isset($smarty.cookies.pwg_tags_per_page) && $smarty.cookies.pwg_tags_per_page == 1000} 
     class="selected"
   {/if}
     >1000</a>
@@ -209,5 +258,6 @@ var str_tag_found = '{'<b>%d</b> tag found'|@translate}';
     tag_U_EDIT='%U_EDIT%'
     has_image=false
     tag_count='%count%'
+    tag_raw_name = '%raw_name%'
   }
 </div> 

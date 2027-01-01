@@ -19,8 +19,9 @@ CREATE TABLE `piwigo_activity` (
   `ip_address` varchar(50) DEFAULT NULL,
   `occured_on` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   `details` varchar(255) DEFAULT NULL,
+  `user_agent` varchar(255) DEFAULT NULL,
   PRIMARY KEY (`activity_id`)
-) ENGINE=MyISAM;
+) ENGINE=InnoDB;
 
 --
 -- Table structure for table `piwigo_caddie`
@@ -31,7 +32,7 @@ CREATE TABLE `piwigo_caddie` (
   `user_id` mediumint(8) unsigned NOT NULL default '0',
   `element_id` mediumint(8) NOT NULL default '0',
   PRIMARY KEY  (`user_id`,`element_id`)
-) ENGINE=MyISAM;
+) ENGINE=InnoDB;
 
 --
 -- Table structure for table `piwigo_categories`
@@ -59,7 +60,7 @@ CREATE TABLE `piwigo_categories` (
   UNIQUE KEY `categories_i3` (`permalink`),
   KEY `categories_i2` (`id_uppercat`),
   KEY `lastmodified` (`lastmodified`)
-) ENGINE=MyISAM;
+) ENGINE=InnoDB;
 
 --
 -- Table structure for table `piwigo_comments`
@@ -81,7 +82,7 @@ CREATE TABLE `piwigo_comments` (
   PRIMARY KEY  (`id`),
   KEY `comments_i2` (`validation_date`),
   KEY `comments_i1` (`image_id`)
-) ENGINE=MyISAM;
+) ENGINE=InnoDB;
 
 --
 -- Table structure for table `piwigo_config`
@@ -93,7 +94,7 @@ CREATE TABLE `piwigo_config` (
   `value` text,
   `comment` varchar(255) default NULL,
   PRIMARY KEY  (`param`)
-) ENGINE=MyISAM COMMENT='configuration table';
+) ENGINE=InnoDB COMMENT='configuration table';
 
 --
 -- Table structure for table `piwigo_favorites`
@@ -104,7 +105,7 @@ CREATE TABLE `piwigo_favorites` (
   `user_id` mediumint(8) unsigned NOT NULL default '0',
   `image_id` mediumint(8) unsigned NOT NULL default '0',
   PRIMARY KEY  (`user_id`,`image_id`)
-) ENGINE=MyISAM;
+) ENGINE=InnoDB;
 
 --
 -- Table structure for table `piwigo_group_access`
@@ -115,7 +116,7 @@ CREATE TABLE `piwigo_group_access` (
   `group_id` smallint(5) unsigned NOT NULL default '0',
   `cat_id` smallint(5) unsigned NOT NULL default '0',
   PRIMARY KEY  (`group_id`,`cat_id`)
-) ENGINE=MyISAM;
+) ENGINE=InnoDB;
 
 --
 -- Table structure for table `piwigo_groups`
@@ -130,7 +131,7 @@ CREATE TABLE `piwigo_groups` (
   PRIMARY KEY  (`id`),
   UNIQUE KEY `groups_ui1` (`name`),
   KEY `lastmodified` (`lastmodified`)
-) ENGINE=MyISAM;
+) ENGINE=InnoDB;
 
 --
 -- Table structure for table `piwigo_history`
@@ -142,16 +143,17 @@ CREATE TABLE `piwigo_history` (
   `date` date NOT NULL default '1970-01-01',
   `time` time NOT NULL default '00:00:00',
   `user_id` mediumint(8) unsigned NOT NULL default '0',
-  `IP` varchar(15) NOT NULL default '',
+  `IP` char(39) NOT NULL default '',
   `section` enum('categories','tags','search','list','favorites','most_visited','best_rated','recent_pics','recent_cats') default NULL,
   `category_id` smallint(5) default NULL,
+  `search_id` int(10) unsigned default NULL,
   `tag_ids` varchar(50) default NULL,
   `image_id` mediumint(8) default NULL,
   `image_type` enum('picture','high','other') default NULL,
   `format_id` int(11) unsigned default NULL,
   `auth_key_id` int(11) unsigned DEFAULT NULL,
   PRIMARY KEY  (`id`)
-) ENGINE=MyISAM;
+) ENGINE=InnoDB;
 
 --
 -- Table structure for table `piwigo_history_summary`
@@ -159,6 +161,7 @@ CREATE TABLE `piwigo_history` (
 
 DROP TABLE IF EXISTS `piwigo_history_summary`;
 CREATE TABLE `piwigo_history_summary` (
+  `history_summary_id` int(11) unsigned NOT NULL auto_increment,
   `year` smallint(4) NOT NULL default '0',
   `month` tinyint(2) default NULL,
   `day` tinyint(2) default NULL,
@@ -166,8 +169,9 @@ CREATE TABLE `piwigo_history_summary` (
   `nb_pages` int(11) default NULL,
   `history_id_from` int(10) unsigned default NULL,
   `history_id_to` int(10) unsigned default NULL,
+  PRIMARY KEY  (`history_summary_id`),
   UNIQUE KEY history_summary_ymdh (`year`,`month`,`day`,`hour`)
-) ENGINE=MyISAM;
+) ENGINE=InnoDB;
 
 --
 -- Table structure for table `piwigo_image_category`
@@ -180,7 +184,7 @@ CREATE TABLE `piwigo_image_category` (
   `rank` mediumint(8) unsigned default NULL,
   PRIMARY KEY  (`image_id`,`category_id`),
   KEY `image_category_i1` (`category_id`)
-) ENGINE=MyISAM;
+) ENGINE=InnoDB;
 
 --
 -- Table structure for table `piwigo_image_format`
@@ -193,7 +197,30 @@ CREATE TABLE `piwigo_image_format` (
   `ext` varchar(255) NOT NULL,
   `filesize` mediumint(9) unsigned DEFAULT NULL,
   PRIMARY KEY  (`format_id`)
-) ENGINE=MyISAM;
+) ENGINE=InnoDB;
+
+--
+-- Table structure for table `piwigo_image_person`
+--
+
+DROP TABLE IF EXISTS `piwigo_image_person`;
+CREATE TABLE `piwigo_image_person` (
+  `id` mediumint(8) unsigned NOT NULL auto_increment,
+  `image_id` mediumint(8) unsigned NOT NULL,
+  `person_id` mediumint(8) unsigned NOT NULL,
+  `box_x1` smallint(5) unsigned DEFAULT NULL,
+  `box_y1` smallint(5) unsigned DEFAULT NULL,
+  `box_x2` smallint(5) unsigned DEFAULT NULL,
+  `box_y2` smallint(5) unsigned DEFAULT NULL,
+  `image_width` smallint(5) unsigned DEFAULT NULL,
+  `image_height` smallint(5) unsigned DEFAULT NULL,
+  `source` enum('manual','auto','imported') NOT NULL DEFAULT 'manual',
+  `tagged_on` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  `tagger_user_id` mediumint(8) unsigned NULL,
+  PRIMARY KEY  (`id`),
+  UNIQUE KEY `image_person_unique` (`image_id`,`person_id`),
+  KEY `image_person_i1` (`person_id`)
+) ENGINE=InnoDB;
 
 --
 -- Table structure for table `piwigo_image_tag`
@@ -205,7 +232,7 @@ CREATE TABLE `piwigo_image_tag` (
   `tag_id` smallint(5) unsigned NOT NULL default '0',
   PRIMARY KEY  (`image_id`,`tag_id`),
   KEY `image_tag_i1` (`tag_id`)
-) ENGINE=MyISAM;
+) ENGINE=InnoDB;
 
 --
 -- Table structure for table `piwigo_images`
@@ -246,7 +273,7 @@ CREATE TABLE `piwigo_images` (
   KEY `images_i6` (`latitude`),
   KEY `images_i7` (`path`),
   KEY `lastmodified` (`lastmodified`)
-) ENGINE=MyISAM;
+) ENGINE=InnoDB;
 
 --
 -- Table structure for table `piwigo_languages`
@@ -258,7 +285,7 @@ CREATE TABLE `piwigo_languages` (
   `version` varchar(64) NOT NULL default '0',
   `name` varchar(64) default NULL,
   PRIMARY KEY  (`id`)
-) ENGINE=MyISAM;
+) ENGINE=InnoDB;
 
 --
 -- Table structure for table `piwigo_lounge`
@@ -269,7 +296,7 @@ CREATE TABLE `piwigo_lounge` (
   `image_id` mediumint(8) unsigned NOT NULL DEFAULT '0',
   `category_id` smallint(5) unsigned NOT NULL DEFAULT '0',
   PRIMARY KEY (`image_id`,`category_id`)
-) ENGINE=MyISAM;
+) ENGINE=InnoDB;
 
 --
 -- Table structure for table `piwigo_old_permalinks`
@@ -283,7 +310,27 @@ CREATE TABLE `piwigo_old_permalinks` (
   `last_hit` datetime default NULL,
   `hit` int(10) unsigned NOT NULL default '0',
   PRIMARY KEY  (`permalink`)
-) ENGINE=MyISAM;
+) ENGINE=InnoDB;
+
+--
+-- Table structure for table `piwigo_persons`
+--
+
+DROP TABLE IF EXISTS `piwigo_persons`;
+CREATE TABLE `piwigo_persons` (
+  `id` mediumint(8) unsigned NOT NULL auto_increment,
+  `user_id` mediumint(8) unsigned NULL,
+  `cover_image_person_id` mediumint(8) unsigned NULL,
+  `name` varchar(255) NOT NULL,
+  `url_name` varchar(255) NULL,
+  `is_visible` enum('true','false') NOT NULL DEFAULT 'true',
+  `source` enum('manual','auto','imported') NOT NULL DEFAULT 'manual',
+  `lastmodified` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY  (`id`),
+  UNIQUE KEY `persons_user_id` (`user_id`),
+  UNIQUE KEY `persons_cover` (`cover_image_person_id`),
+  KEY `persons_name` (`name`)
+) ENGINE=InnoDB;
 
 --
 -- Table structure for table `piwigo_plugins`
@@ -295,7 +342,7 @@ CREATE TABLE `piwigo_plugins` (
   `state` enum('inactive','active') NOT NULL default 'inactive',
   `version` varchar(64) NOT NULL default '0',
   PRIMARY KEY  (`id`)
-) ENGINE=MyISAM;
+) ENGINE=InnoDB;
 
 --
 -- Table structure for table `piwigo_rate`
@@ -309,7 +356,7 @@ CREATE TABLE `piwigo_rate` (
   `rate` tinyint(2) unsigned NOT NULL default '0',
   `date` date NOT NULL default '1970-01-01',
   PRIMARY KEY  (`element_id`,`user_id`,`anonymous_id`)
-) ENGINE=MyISAM;
+) ENGINE=InnoDB;
 
 --
 -- Table structure for table `piwigo_search`
@@ -318,10 +365,15 @@ CREATE TABLE `piwigo_rate` (
 DROP TABLE IF EXISTS `piwigo_search`;
 CREATE TABLE `piwigo_search` (
   `id` int(10) unsigned NOT NULL auto_increment,
-  `last_seen` date default NULL,
+  `search_uuid` CHAR(23) DEFAULT NULL,
+  `created_on` DATETIME DEFAULT NULL,
+  `created_by` MEDIUMINT(8) UNSIGNED,
+  `forked_from` INT(10) UNSIGNED,
   `rules` text,
-  PRIMARY KEY  (`id`)
-) ENGINE=MyISAM;
+  `last_used_on` DATETIME DEFAULT NULL,
+  PRIMARY KEY  (`id`),
+  KEY `search_i1` (`created_by`, `last_used_on`)
+) ENGINE=InnoDB;
 
 --
 -- Table structure for table `piwigo_sessions`
@@ -329,11 +381,11 @@ CREATE TABLE `piwigo_search` (
 
 DROP TABLE IF EXISTS `piwigo_sessions`;
 CREATE TABLE `piwigo_sessions` (
-  `id` varchar(255) binary NOT NULL default '',
+  `id` varchar(50) binary NOT NULL default '',
   `data` mediumtext NOT NULL,
   `expiration` datetime NOT NULL default '1970-01-01 00:00:00',
   PRIMARY KEY  (`id`)
-) ENGINE=MyISAM;
+) ENGINE=InnoDB;
 
 --
 -- Table structure for table `piwigo_sites`
@@ -345,7 +397,7 @@ CREATE TABLE `piwigo_sites` (
   `galleries_url` varchar(255) NOT NULL default '',
   PRIMARY KEY  (`id`),
   UNIQUE KEY `sites_ui1` (`galleries_url`)
-) ENGINE=MyISAM;
+) ENGINE=InnoDB;
 
 --
 -- Table structure for table `piwigo_tags`
@@ -360,7 +412,7 @@ CREATE TABLE `piwigo_tags` (
   PRIMARY KEY  (`id`),
   KEY `tags_i1` (`url_name`),
   KEY `lastmodified` (`lastmodified`)
-) ENGINE=MyISAM;
+) ENGINE=InnoDB;
 
 --
 -- Table structure for table `piwigo_themes`
@@ -372,7 +424,7 @@ CREATE TABLE `piwigo_themes` (
   `version` varchar(64) NOT NULL default '0',
   `name` varchar(64) default NULL,
   PRIMARY KEY  (`id`)
-) ENGINE=MyISAM;
+) ENGINE=InnoDB;
 
 --
 -- Table structure for table `piwigo_upgrade`
@@ -384,7 +436,7 @@ CREATE TABLE `piwigo_upgrade` (
   `applied` datetime NOT NULL default '1970-01-01 00:00:00',
   `description` varchar(255) default NULL,
   PRIMARY KEY  (`id`)
-) ENGINE=MyISAM;
+) ENGINE=InnoDB;
 
 --
 -- Table structure for table `piwigo_user_access`
@@ -395,7 +447,7 @@ CREATE TABLE `piwigo_user_access` (
   `user_id` mediumint(8) unsigned NOT NULL default '0',
   `cat_id` smallint(5) unsigned NOT NULL default '0',
   PRIMARY KEY  (`user_id`,`cat_id`)
-) ENGINE=MyISAM;
+) ENGINE=InnoDB;
 
 --
 -- Table structure for table `piwigo_user_auth_keys`
@@ -405,12 +457,18 @@ DROP TABLE IF EXISTS `piwigo_user_auth_keys`;
 CREATE TABLE `piwigo_user_auth_keys` (
   `auth_key_id` int(11) unsigned NOT NULL AUTO_INCREMENT,
   `auth_key` varchar(255) NOT NULL,
+  `apikey_secret` VARCHAR(255) DEFAULT NULL,
   `user_id` mediumint(8) unsigned NOT NULL,
   `created_on` datetime NOT NULL,
   `duration` int(11) unsigned DEFAULT NULL,
   `expired_on` datetime NOT NULL,
+  `apikey_name` VARCHAR(100) DEFAULT NULL,
+  `key_type` VARCHAR(40) DEFAULT NULL,
+  `revoked_on`  datetime DEFAULT NULL,
+  `last_used_on` datetime DEFAULT NULL,
+  `last_notified_on` datetime DEFAULT NULL,
   PRIMARY KEY (`auth_key_id`)
-) ENGINE=MyISAM;
+) ENGINE=InnoDB;
 
 --
 -- Table structure for table `piwigo_user_cache`
@@ -429,7 +487,7 @@ CREATE TABLE `piwigo_user_cache` (
   `image_access_type` enum('NOT IN','IN') NOT NULL default 'NOT IN',
   `image_access_list` mediumtext default NULL,
   PRIMARY KEY  (`user_id`)
-) ENGINE=MyISAM;
+) ENGINE=InnoDB;
 
 --
 -- Table structure for table `piwigo_user_cache_categories`
@@ -447,7 +505,7 @@ CREATE TABLE `piwigo_user_cache_categories` (
   `count_categories` mediumint(8) unsigned default '0',
   `user_representative_picture_id` mediumint(8) unsigned default NULL,
   PRIMARY KEY  (`user_id`,`cat_id`)
-) ENGINE=MyISAM;
+) ENGINE=InnoDB;
 
 --
 -- Table structure for table `piwigo_user_feed`
@@ -459,7 +517,7 @@ CREATE TABLE `piwigo_user_feed` (
   `user_id` mediumint(8) unsigned NOT NULL default '0',
   `last_check` datetime default NULL,
   PRIMARY KEY  (`id`)
-) ENGINE=MyISAM;
+) ENGINE=InnoDB;
 
 --
 -- Table structure for table `piwigo_user_group`
@@ -470,7 +528,7 @@ CREATE TABLE `piwigo_user_group` (
   `user_id` mediumint(8) unsigned NOT NULL default '0',
   `group_id` smallint(5) unsigned NOT NULL default '0',
   PRIMARY KEY  (`group_id`,`user_id`)
-) ENGINE=MyISAM;
+) ENGINE=InnoDB;
 
 --
 -- Table structure for table `piwigo_user_infos`
@@ -495,9 +553,10 @@ CREATE TABLE `piwigo_user_infos` (
   `last_visit` datetime default NULL,
   `last_visit_from_history` enum('true','false') NOT NULL default 'false',
   `lastmodified` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  `preferences` TEXT default NULL,
   PRIMARY KEY (`user_id`),
   KEY `lastmodified` (`lastmodified`)
-) ENGINE=MyISAM;
+) ENGINE=InnoDB;
 
 --
 -- Table structure for table `piwigo_user_mail_notification`
@@ -511,7 +570,7 @@ CREATE TABLE `piwigo_user_mail_notification` (
   `last_send` datetime default NULL,
   PRIMARY KEY  (`user_id`),
   UNIQUE KEY `user_mail_notification_ui1` (`check_key`)
-) ENGINE=MyISAM;
+) ENGINE=InnoDB;
 
 --
 -- Table structure for table `piwigo_users`
@@ -525,4 +584,4 @@ CREATE TABLE `piwigo_users` (
   `mail_address` varchar(255) default NULL,
   PRIMARY KEY  (`id`),
   UNIQUE KEY `users_ui1` (`username`)
-) ENGINE=MyISAM;
+) ENGINE=InnoDB;

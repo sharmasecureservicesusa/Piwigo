@@ -212,7 +212,7 @@ SELECT status
   $username = $_POST['username'];
   $password = $_POST['password'];
 
-  if(!@get_magic_quotes_gpc())
+  if (!function_exists('get_magic_quotes_gpc') or !@get_magic_quotes_gpc())
   {
     $username = pwg_db_real_escape_string($username);
   }
@@ -312,7 +312,6 @@ function upgrade_db_connect()
   {
     pwg_db_connect($conf['db_host'], $conf['db_user'],
                    $conf['db_password'], $conf['db_base']);
-    pwg_db_check_version();
   }
   catch (Exception $e)
   {

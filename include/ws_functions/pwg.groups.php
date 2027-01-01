@@ -15,6 +15,11 @@
  */
 function ws_groups_getList($params, &$service)
 {
+  if (!preg_match(PATTERN_ORDER, $params['order']))
+  {
+    return new PwgError(WS_ERR_INVALID_PARAM, 'Invalid input parameter order');
+  }
+
   $where_clauses = array('1=1');
 
   if (!empty($params['name']))
@@ -75,6 +80,10 @@ SELECT COUNT(*)
     return new PwgError(WS_ERR_INVALID_PARAM, 'This name is already used by another group.');
   }
 
+  if (strlen(str_replace( " ", "", $params['name'])) == 0) {
+    return new PwgError(WS_ERR_INVALID_PARAM, 'Name field must not be empty');
+  }
+
   // creating the group
   single_insert(
     GROUPS_TABLE,
@@ -125,6 +134,10 @@ function ws_groups_setInfo($params, &$service)
   if (get_pwg_token() != $params['pwg_token'])
   {
     return new PwgError(403, 'Invalid security token');
+  }
+
+  if (isset($params['name']) && strlen(str_replace( " ", "",  $params['name'])) == 0) {
+    return new PwgError(WS_ERR_INVALID_PARAM, 'Name field must not be empty');
   }
 
   $updates = array();
@@ -215,7 +228,8 @@ SELECT COUNT(*)
   mass_inserts(
     USER_GROUP_TABLE,
     array('group_id', 'user_id'),
-    $inserts
+    $inserts,
+    array('ignore' => true)
     );
 
   include_once(PHPWG_ROOT_PATH.'admin/include/functions.php');

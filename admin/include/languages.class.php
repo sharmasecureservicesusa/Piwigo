@@ -30,6 +30,11 @@ class languages
   {
     global $conf;
 
+    if (!$conf['enable_extensions_install'] and 'delete' == $action)
+    {
+      die('Piwigo extensions install/update/delete system is disabled');
+    }
+
     if (isset($this->db_languages[$language_id]))
     {
       $crt_db_language = $this->db_languages[$language_id];
@@ -211,7 +216,7 @@ UPDATE '.USER_INFOS_TABLE.'
     $version = PHPWG_VERSION;
     $versions_to_check = array();
     $url = PEM_URL . '/api/get_version_list.php';
-    if (fetchRemote($url, $result, $get_data) and $pem_versions = @unserialize($result))
+    if (fetchRemote($url, $result, $get_data) and $pem_versions = @unserialize($result, array('allowed_classes' => false)))
     {
       if (!preg_match('/^\d+\.\d+\.\d+$/', $version))
       {
@@ -264,7 +269,7 @@ UPDATE '.USER_INFOS_TABLE.'
 
     if (fetchRemote($url, $result, $get_data))
     {
-      $pem_languages = @unserialize($result);
+      $pem_languages = @unserialize($result, array('allowed_classes' => false));
       if (!is_array($pem_languages))
       {
         return false;
@@ -306,7 +311,7 @@ UPDATE '.USER_INFOS_TABLE.'
         fclose($handle);
         include_once(PHPWG_ROOT_PATH.'admin/include/pclzip.lib.php');
         $zip = new PclZip($archive);
-        if ($list = $zip->listContent())
+        if (($list = $zip->listContent()) and is_safe_archive_content($list))
         {
           foreach ($list as $file)
           {

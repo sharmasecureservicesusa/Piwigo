@@ -1,6 +1,10 @@
+{if isset($ADD_TO_ALBUM) or isset($selected_category_name)}{$can_upload=true}{else}{$can_upload=false}{/if}
+
 {combine_script id='common' load='footer' path='admin/themes/default/js/common.js'}
 {combine_script id='jquery.plupload' load='footer' require='jquery' path='themes/default/js/plugins/plupload/plupload.full.min.js'}
 {combine_script id='jquery.plupload.queue' load='footer' require='jquery' path='themes/default/js/plugins/plupload/jquery.plupload.queue/jquery.plupload.queue.min.js'}
+{combine_script id='jquery.confirm' load='footer' require='jquery' path='themes/default/js/plugins/jquery-confirm.min.js'}
+{combine_css path="themes/default/js/plugins/jquery-confirm.min.css"}
 
 {combine_css path="themes/default/js/plugins/plupload/jquery.plupload.queue/css/jquery.plupload.queue.css"}
 
@@ -10,7 +14,9 @@
 {/if}
 
 {include file='include/colorbox.inc.tpl'}
-{include file='include/add_album.inc.tpl'}
+{if !$DISPLAY_FORMATS}
+  {include file='include/add_album.inc.tpl'}
+{/if}
 
 {combine_script id='LocalStorageCache' load='footer' path='admin/themes/default/js/LocalStorageCache.js'}
 
@@ -18,298 +24,148 @@
 {combine_css id='jquery.selectize' path="themes/default/js/plugins/selectize.{$themeconf.colorscheme}.css"}
 
 {combine_script id='piecon' load='footer' path='themes/default/js/plugins/piecon.js'}
+{combine_script id='add_photo' load='footer' path='admin/themes/default/js/photos_add_direct.js'}
 
 {html_style}
 .addAlbumFormParent { display: none; } /* specific to this page, do not move in theme.css */
 {/html_style}
 
 {footer_script}
-{* <!-- CATEGORIES --> *}
-var categoriesCache = new CategoriesCache({
-  serverKey: '{$CACHE_KEYS.categories}',
-  serverId: '{$CACHE_KEYS._hash}',
-  rootUrl: '{$ROOT_URL}'
-});
 
-categoriesCache.selectize(jQuery('[data-selectize=categories]'), {
-  filter: function(categories, options) {
-    if (categories.length > 0) {
-      jQuery(".addAlbumEmptyCenter").css( "height", "auto" );
-      jQuery(".addAlbumFormParent").attr( "style", "display: block !important;" );
-    }
-    
-    return categories;
-  }
-});
-
-jQuery('[data-add-album]').pwgAddAlbum({
-  afterSelect: function() {
-    jQuery("#uploadForm").show();
-    jQuery(".addAlbumEmptyCenter").hide();
-    jQuery(".addAlbumEmptyCenter").css( "height", "auto" );
-    jQuery(".addAlbumFormParent").attr( "style", "display: block !important;" );
-
-    var categorySelectedId = jQuery("select[name=category] option:selected").val();
-    var categorySelectedPath = jQuery("select[name=category]")[0].selectize.getItem(categorySelectedId).text();
-    jQuery('.selectedAlbum').show().find('span').html(categorySelectedPath);
-    jQuery('.selectAlbumBlock').hide();
-  }
-});
-
-Piecon.setOptions({
-  color: '#ff7700',
-  background: '#bbb',
-  shadow: '#fff',
-  fallback: 'force'
-});
-
+const formatMode = {if $DISPLAY_FORMATS}true{else}false{/if};
+const haveFormatsOriginal = {if $HAVE_FORMATS_ORIGINAL}true{else}false{/if};
+const originalImageId = haveFormatsOriginal? '{if isset($FORMATS_ORIGINAL_INFO['id'])} {$FORMATS_ORIGINAL_INFO['id']} {else} -1 {/if}' : -1;
+const imageFormatsExtensions = '{$FORMATS_EXT_INFO}';
+const nb_albums = {$NB_ALBUMS|escape:javascript};
+const chunk_size = '{$chunk_size}kb';
+const max_file_size = '{$max_file_size}mb';
+const format_update_warning = "{'This format already exists, it will be overwritten !'|translate}";
+const format_remove = "{'Remove'|translate}";
 var pwg_token = '{$pwg_token}';
-var photosUploaded_label = "{'%d photos uploaded'|translate}";
-var batch_Label = "{'Manage this set of %d photos'|translate}";
-var albumSummary_label = "{'Album "%s" now contains %d photos'|translate|escape}";
-var uploadedPhotos = [];
-var uploadCategory = null;
+const photosAdded_label = "{'%d photos uploaded'|translate|escape:javascript}";
+const photosUpdated_label = "{'%d photos updated'|translate|escape:javascript}";
+const formatsAdded_label = "{'%d formats added for %d photos'|translate|escape:javascript}";
+const formatsUpdated_label = "{'%d formats updated for %d photos'|translate|escape:javascript}";
+const batch_Label = "{'Manage this set of %d photos'|translate|escape:javascript}";
+const albumSummary_label = "{'Album %s now contains %d photos'|translate|escape:javascript}";
+const str_format_warning = "{'Error when trying to detect formats'|translate|escape:javascript}";
+const str_ok = "{'Ok'|translate|escape:javascript}";
+const str_format_warning_multiple = "{'There is multiple image in the database with the following names : %s.'|translate|escape:javascript}";
+const str_format_warning_notFound = "{'No picture found with the following name : %s.'|translate|escape:javascript}";
+const str_and_X_others = "{'and %d more'|translate|escape:javascript}";
+const str_upload_in_progress = "{'Upload in progress'|translate|escape:javascript}";
+const str_drop_album_ab = '{'Drop into album'|@translate|escape:javascript}';
+const file_ext = "{$file_exts}";
+const format_ext = "{$format_ext}"; 
+const uploadedPhotos = [];
+let uploadCategory = null;
+const addedPhotos = [];
+const updatedPhotos = [];
+let related_categories_ids = {$selected_category|json_encode};
 
-{literal}
-jQuery(document).ready(function(){
-  jQuery("#uploadWarningsSummary a.showInfo").click(function() {
-    jQuery("#uploadWarningsSummary").hide();
-    jQuery("#uploadWarnings").show();
-    return false;
-  });
-
-  jQuery("#showPermissions").click(function() {
-    jQuery(this).parent(".showFieldset").hide();
-    jQuery("#permissions").show();
-    return false;
-  });
-
-	jQuery("#uploader").pluploadQueue({
-		// General settings
-    browse_button : 'addFiles',
-    container : 'uploadForm',
-    
-		// runtimes : 'html5,flash,silverlight,html4',
-		runtimes : 'html5',
-
-		// url : '../upload.php',
-		url : 'ws.php?method=pwg.images.upload&format=json',
-		
-		chunk_size: '{/literal}{$chunk_size}{literal}kb',
-		
-		filters : {
-			// Maximum file size
-			max_file_size : '1000mb',
-			// Specify what files to browse for
-			mime_types: [
-				{title : "Image files", extensions : "{/literal}{$file_exts}{literal}"}
-			]
-		},
-
-		// Rename files by clicking on their titles
-		// rename: true,
-
-		// Enable ability to drag'n'drop files onto the widget (currently only HTML5 supports that)
-		dragdrop: true,
-
-    preinit: {
-      Init: function (up, info) {
-        jQuery('#uploader_container').removeAttr("title"); //remove the "using runtime" text
-        
-        jQuery('#startUpload').on('click', function(e) {
-            e.preventDefault();
-            up.start();
-          });
-        
-        jQuery('#cancelUpload').on('click', function(e) {
-            e.preventDefault();
-            up.stop();
-            up.trigger('UploadComplete', up.files);
-          });
-      }
-    },
-
-    init : {
-      // update custom button state on queue change
-      QueueChanged : function(up) {
-        jQuery('#addFiles').addClass("addFilesButtonChanged");
-        jQuery('#startUpload').prop('disabled', up.files.length == 0);
-        jQuery("#addFiles").removeClass('buttonGradient').addClass('buttonLike');
-
-        if (up.files.length > 0) {
-          jQuery('.plupload_filelist_footer').show();
-          jQuery('.plupload_filelist').css("overflow-y", "scroll");
-        }
-
-        if (up.files.length == 0) {
-          jQuery('#addFiles').removeClass("addFilesButtonChanged");
-          jQuery("#addFiles").removeClass('buttonLike').addClass('buttonGradient');
-          jQuery('.plupload_filelist_footer').hide();
-          jQuery('.plupload_filelist').css("overflow-y", "hidden");
-        }
-      },
-
-      UploadProgress: function(up, file) {
-        jQuery('#uploadingActions .progressbar').width(up.total.percent+'%');
-        Piecon.setProgress(up.total.percent);
-      },
-      
-      BeforeUpload: function(up, file) {
-        //console.log('[BeforeUpload]', file);
-        
-        // hide buttons
-        jQuery('#startUpload, .selectFilesButtonBlock, .selectAlbumBlock').hide();
-        jQuery('#uploadingActions').show();
-        var categorySelectedId = jQuery("select[name=category] option:selected").val();
-        var categorySelectedPath = jQuery("select[name=category]")[0].selectize.getItem(categorySelectedId).text();
-        jQuery('.selectedAlbum').show().find('span').html(categorySelectedPath);
-
-        // warn user if she wants to leave page while upload is running
-        jQuery(window).bind('beforeunload', function() {
-          return "{/literal}{'Upload in progress'|translate|escape}{literal}";
-        });
-
-        // no more change on category/level
-        jQuery("select[name=level]").attr("disabled", "disabled");
-
-        // You can override settings before the file is uploaded
-        up.setOption(
-          'multipart_params',
-          {
-            category : jQuery("select[name=category] option:selected").val(),
-            level : jQuery("select[name=level] option:selected").val(),
-            pwg_token : pwg_token
-            // name : file.name
-          }
-        );
-      },
-
-      FileUploaded: function(up, file, info) {
-        // Called when file has finished uploading
-        //console.log('[FileUploaded] File:', file, "Info:", info);
-        
-        // hide item line
-        jQuery('#'+file.id).hide();
-      
-        var data = jQuery.parseJSON(info.response);
-      
-        jQuery("#uploadedPhotos").parent("fieldset").show();
-      
-        html = '<a href="admin.php?page=photo-'+data.result.image_id+'" target="_blank">';
-        html += '<img src="'+data.result.square_src+'" class="thumbnail" title="'+data.result.name+'">';
-        html += '</a> ';
-      
-        jQuery("#uploadedPhotos").prepend(html);
-
-        // do not remove file, or it will reset the progress bar :-/
-        // up.removeFile(file);
-        uploadedPhotos.push(parseInt(data.result.image_id));
-        uploadCategory = data.result.category;
-      },
-
-      Error: function(up, error) {
-        // Called when file has finished uploading
-        //console.log('[Error] error: ', error);
-        var piwigoApiResponse = jQuery.parseJSON(error.response);
-
-        jQuery(".errors ul").append('<li>'+piwigoApiResponse.message+'</li>');
-        jQuery(".errors").show();
-      },
-
-      UploadComplete: function(up, files) {
-        // Called when all files are either uploaded or failed
-        //console.log('[UploadComplete]');
-        
-        Piecon.reset();
-
-        jQuery.ajax({
-          url: "ws.php?format=json&method=pwg.images.emptyLounge",
-          type:"POST",
-          data: {
-            pwg_token: pwg_token
-          }
-        });
-
-        jQuery(".selectAlbum, .selectFiles, #permissions, .showFieldset").hide();
-
-        jQuery(".infos").append('<ul><li>'+sprintf(photosUploaded_label, uploadedPhotos.length)+'</li></ul>');
-
-        html = sprintf(
-          albumSummary_label,
-          '<a href="admin.php?page=album-'+uploadCategory.id+'">'+uploadCategory.label+'</a>',
-          parseInt(uploadCategory.nb_photos)
-        );
-
-        jQuery(".infos ul").append('<li>'+html+'</li>');
-
-        jQuery(".infos").show();
-
-        // TODO: use a new method pwg.caddie.empty +
-        // pwg.caddie.add(uploadedPhotos) instead of relying on huge GET parameter
-        // (and remove useless code from admin/photos_add_direct.php)
-
-        jQuery(".batchLink").attr("href", "admin.php?page=photos_add&section=direct&batch="+uploadedPhotos.join(","));
-        jQuery(".batchLink").html(sprintf(batch_Label, uploadedPhotos.length));
-
-        jQuery(".afterUploadActions").show();
-        jQuery('#uploadingActions').hide();
-
-        // user can safely leave page without warning
-        jQuery(window).unbind('beforeunload');
-      }
-    }
-	});
-{/literal}
-});
 {/footer_script}
 
 <div id="photosAddContent">
-  <div class="addAlbumEmptyCenter">
-    <div class="addAlbumEmpty"{if $NB_ALBUMS > 0} style="display:none;"{/if}>
-      <div class="addAlbumEmptyTitle">{'Welcome!'|translate}</div>
-      <p class="addAlbumEmptyInfos">{'Piwigo requires an album to add photos.'|translate}</p>
-      <a href="#" data-add-album="category" class="buttonLike">{'Create a first album'|translate}</a>
-    </div>
-  </div>
-
-<div class="infos" style="display:none"><i class="eiw-icon icon-ok"></i></div>
-<div class="errors" style="display:none"><i class="eiw-icon icon-cancel"></i><ul></ul></div>
-
-  <p class="afterUploadActions" style="margin:10px; display:none;"> <a class="batchLink icon-pencil"></a><span class="buttonSeparator">{'or'|translate}</span><a href="admin.php?page=photos_add" class="icon-plus-circled">{'Add another set of photos'|@translate}</a></p>
 
 {if count($setup_errors) > 0}
-<div class="errors">
-  <ul>
-  {foreach from=$setup_errors item=error}
-    <li>{$error}</li>
-  {/foreach}
-  </ul>
-</div>
-{else}
-  {if count($setup_warnings) > 0}
-<div class="warnings">
-  <ul>
-    {foreach from=$setup_warnings item=warning}
-    <li>{$warning}</li>
+  <div class="errors">
+    <ul>
+    {foreach from=$setup_errors item=error}
+      <li>{$error}</li>
     {/foreach}
-  </ul>
-  <div class="hideButton" style="text-align:center"><a href="{$hide_warnings_link}">{'Hide'|@translate}</a></div>
-</div>
+    </ul>
+  </div>
+  {else}
+    {if count($setup_warnings) > 0}
+  <div class="warnings">
+    <ul>
+      {foreach from=$setup_warnings item=warning}
+      <li>{$warning}</li>
+      {/foreach}
+    </ul>
+    <div class="hideButton" style="text-align:center"><a href="{$hide_warnings_link}">{'Hide'|@translate}</a></div>
+  </div>
+    {/if}
+  {/if} {* $setup_errors *}
+  
+  {if $PROMOTE_MOBILE_APPS}
+    <div class="promote-apps">
+      <div class="promote-content">
+        <div class="left-side">
+          <img src="https://sandbox.piwigo.com/uploads/4/y/1/4y1zzhnrnw//2023/01/24/20230124175152-015bc1e3.png">
+        </div>
+        <div class="promote-text">
+          <span>{"Piwigo is also on mobile."|@translate|escape:javascript}</span>
+          <span>{"Try now !"|@translate|escape:javascript}</span>
+        </div>
+        <div class="right-side">
+          <div>
+            <a href="{$PHPWG_URL}/mobile-applications" target="_blank"><span class="go-to-porg icon-link-1">{"Discover"|@translate|escape:javascript}</span></a>
+          </div>
+        </div>
+      </div>
+      <span class="dont-show-again icon-cancel tiptip" title="{'Understood, do not show again'|translate|escape:javascript}"></span>
+    </div>
   {/if}
 
+  {if $ENABLE_FORMATS and $can_upload}
+    <div class="format-mode-group-manager">
+    <label class="switch" onClick="window.location.replace('{$SWITCH_FORMAT_MODE_URL}'); $('.switch .slider').addClass('loading');">
+      <input type="checkbox" id="toggleFormatMode" {if $DISPLAY_FORMATS}checked{/if}>
+      <span class="slider round"></span>
+    </label>
+      <p>{'Upload Formats'|@translate}</p>
+    </div>
+  {/if}
 
-  <form id="uploadForm" enctype="multipart/form-data" method="post" action="{$form_action}"{if $NB_ALBUMS == 0} style="display:none;"{/if}>
+  {if !$DISPLAY_FORMATS}
+  <div class="addAlbumEmptyCenter"{if $NB_ALBUMS > 0} style="display:none;"{/if}>
+    <div class="addAlbumEmpty">
+      <div class="addAlbumEmptyTitle">{'Welcome!'|translate}</div>
+      <p class="addAlbumEmptyInfos">{'Piwigo requires an album to add photos.'|translate}</p>
+      <a class="buttonLike" id="btnFirstAlbum">{'Create a first album'|translate}</a>
+    </div>
+  </div>
+  {/if}
+
+<div class="infos" style="display:none"></div>
+<div class="errors" style="display:none"><ul></ul></div>
+
+<p class="afterUploadActions" style="margin:10px; display:none;"> 
+  {if !$DISPLAY_FORMATS}
+    <a class="batchLink icon-pencil"></a><span class="buttonSeparator">{'or'|translate}</span><a href="admin.php?page=photos_add" class="secondary_button icon-plus-circled">{'Add another set of photos'|@translate}</a>
+  {else}
+    <a href="admin.php?page=photos_add&formats" class="icon-plus-circled">{'Add another set of formats'|@translate}</a>
+  {/if}
+</p>
+
+  <form id="uploadForm" class="{if $DISPLAY_FORMATS}format-mode{/if}" enctype="multipart/form-data" method="post" action="{$form_action}"{if $NB_ALBUMS == 0} style="display:none;"{/if}>
+    {if not $DISPLAY_FORMATS}
     <fieldset class="selectAlbum">
       <legend><span class="icon-folder-open icon-red"></span>{'Drop into album'|@translate}</legend>
-      <div class="selectedAlbum"{if !isset($ADD_TO_ALBUM)} style="display: none"{/if}><span class="icon-sitemap">{$ADD_TO_ALBUM}</span></div>
-      <div class="selectAlbumBlock"{if isset($ADD_TO_ALBUM)} style="display: none"{/if}>
-        <a href="#" data-add-album="category" title="{'create a new album'|@translate}" class="icon-plus"></a>
-        <span id="albumSelection">
-          <select data-selectize="categories" data-value="{$selected_category|@json_encode|escape:html}"
-          data-default="first" name="category" style="width:600px"></select>
-        </span>
+      <div class="selectedAlbum"{if !$can_upload} style="display: none"{/if} id="selectedAlbum">
+        <span class="icon-sitemap" id="selectedAlbumName">{if isset($ADD_TO_ALBUM)}{$ADD_TO_ALBUM}{elseif isset($selected_category_name)}{$selected_category_name}{/if}</span>
+        <a class="icon-pencil" id="selectedAlbumEdit"></a>
+      </div>
+      <div class="selectAlbumSelector" {if $can_upload} style="display: none"{/if} id="addPhotosAS">
+        <p class="head-button-1 icon-folder-open" id="btnPhotosAS">{"Select or create an album"|translate}</p>
       </div>
     </fieldset>
+    {elseif $HAVE_FORMATS_ORIGINAL}
+    <fieldset class="originalPicture">
+      <legend><span class="icon-link-1 icon-red"></span>{'Picture to associate formats with'|@translate}</legend>
+      <a class='info-framed' href='{$FORMATS_ORIGINAL_INFO['u_edit']}' title='{'Edit photo'|@translate}'>
+        <div class='info-framed-icon'>
+          <img src='{$FORMATS_ORIGINAL_INFO['src']}'></i>
+        </div>
+        <div class='info-framed-container'>
+          <div class='info-framed-title'>{$FORMATS_ORIGINAL_INFO['name']}</div>
+          {if isset($FORMATS_ORIGINAL_INFO['formats'])}<div>{$FORMATS_ORIGINAL_INFO['formats']}</div>{/if}
+          <div>{$FORMATS_ORIGINAL_INFO.ext}</div>
+        </div>
+      </a>
+    </fieldset>
+    {/if}
 {*
     <p class="showFieldset"><a id="showPermissions" href="#">{'Manage Permissions'|@translate}</a></p>
 
@@ -322,25 +178,58 @@ jQuery(document).ready(function(){
     </fieldset>
 *}
     <fieldset class="selectFiles">
-      <legend><span class="icon-file-image icon-yellow"></span>{'Select files'|@translate}</legend>
+
+      <legend>
+        <div style="display:flex;align-items: center;">
+          <span class="icon-file-image icon-yellow"></span>{'Select files'|@translate}
+          {if !$DISPLAY_FORMATS}
+          <div id="uploadOptions" class="upload-options">
+            <span class="icon-equalizer rotate-element upload-options-icon"></span>{'Options'|@translate}
+          </div>
+          {/if}
+        </div>
+      {if !$DISPLAY_FORMATS}
+      <div class="upload-options-content" id="uploadOptionsContent">
+        <label class="switch">
+          <input type="checkbox" id="toggleUpdateMode">
+          <span class="slider round"></span>
+        </label>
+        <div style="margin-left: 6px;">
+          <p>{'If a photo in this album has the same filename, update the file without changing the photo\'s properties'|@translate}</p>
+        </div>
+      </div>
+      {/if}
+      </legend>
+
       <div class="selectFilesButtonBlock">
-        <button id="addFiles" class="buttonGradient">{'Add Photos'|translate}<i class="icon-plus-circled"></i></button>
+        <button id="addFiles" class="buttonLike icon-plus-circled" {if !$can_upload}disabled{/if}>
+          {if not $DISPLAY_FORMATS}{'Add Photos'|translate}{else}{'Add formats'|@translate}{/if}
+        </button>
         <div class="selectFilesinfo">
           {if isset($original_resize_maxheight)}
           <p class="uploadInfo">{'The picture dimensions will be reduced to %dx%d pixels.'|@translate:$original_resize_maxwidth:$original_resize_maxheight}</p>
           {/if}
-          <p id="uploadWarningsSummary">{'Allowed file types: %s.'|@translate:$upload_file_types}</p>
-          <p>
+            <p id="uploadWarningsSummary">
+            {if not $DISPLAY_FORMATS}
+              {'Allowed file types: %s.'|@translate:$upload_file_types}
+            {else}
+              {'Allowed file types: %s.'|@translate:$str_format_ext} 
+              {if !$HAVE_FORMATS_ORIGINAL}<p>{'The original picture will be detected with the filename (without extension).'|@translate}</p>{/if}
+            {/if}
+            </p>
+          </p>
             {if isset($max_upload_resolution)}
             {'Approximate maximum resolution: %dM pixels (that\'s %dx%d pixels).'|@translate:$max_upload_resolution:$max_upload_width:$max_upload_height}
             {/if}
           </p>
         </div>
       </div>
-      <div id="uploader">
+      <div class="photosUploader" id="uploader" {if !$can_upload}style="display: none;"{/if}>
         <p>Your browser doesn't have HTML5 support.</p>
       </div>
-
+      <div class="selectAlbumFirst" id="chooseAlbumFirst" {if $can_upload}style="display: none;"{/if}>
+        <p>{"First choose an album, then add your files"|translate}</p>
+      </div>
     </fieldset>
     
     <div id="uploadingActions" style="display:none">
@@ -350,7 +239,7 @@ jQuery(document).ready(function(){
       <button id="cancelUpload" class="buttonLike icon-cancel-circled">{'Cancel'|translate}</button>
     </div>
 
-    <button id="startUpload" class="buttonGradient icon-upload" disabled>{'Start Upload'|translate}</button>
+    <button id="startUpload" class="buttonLike icon-upload" disabled>{'Start Upload'|translate}</button>
 
   </form>
 
@@ -358,6 +247,25 @@ jQuery(document).ready(function(){
     <div id="uploadedPhotos"></div>
   </fieldset>
 
-{/if} {* $setup_errors *}
-
 </div> <!-- photosAddContent -->
+<div class="bg-modal" id="addFirstAlbum">
+  <div class="new-album-modal-content">
+     <a class="icon-cancel close-modal" id="closeFirstAlbum"></a>
+
+    <div class="AddIconContainer">
+     <span class="AddIcon icon-blue icon-add-album"></span>
+    </div>
+    <div class="AddIconTitle">
+      <span>{'Create your first album'|translate}</span>
+    </div>
+    <div class="AddAlbumInputContainer">
+      <label class="user-property-label AddAlbumLabelUsername">{'Album name'|translate}
+        <input class="user-property-input" id="inputFirstAlbum">
+      </label>
+    </div>
+    <a class="buttonLike icon-plus" id="btnAddFirstAlbum">{'Create and select'|translate}</a>
+
+  </div>
+</div>
+
+{include file='include/album_selector.inc.tpl'}

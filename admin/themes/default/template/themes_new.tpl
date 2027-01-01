@@ -19,16 +19,13 @@ $(window).bind("load", function() {
   })
 })
 {/literal}{/footer_script}
-<div class="titrePage">
-  <h2>{'Add New Theme'|@translate}</h2>
-</div>
 
 {if not empty($new_themes)}
 <div class="themeBoxes">
 {foreach from=$new_themes item=theme name=themes_loop}
 <div class="themeBox">
-  <div class="themeShot"><a href="{$theme.screenshot}" class="preview-box" title="{$theme.name}"><img src="{$theme.screenshot}" onerror="this.src='{$default_screenshot}'"></a></div>
-  <div class="themeName" title="{$theme.name}">{$theme.name}</div>
+  <div class="themeShot"><a href="{$theme.screenshot|escape:'html'}" class="preview-box" title="{$theme.name|escape:'html'}"><img src="{$theme.screenshot|escape:'html'}" onerror="this.src='{$default_screenshot}'"></a></div>
+  <div class="themeName" title="{$theme.name|escape:'html'}">{$theme.name|escape:'html'}</div>
   <div class="themeActions"><a href="{$theme.install_url}">{'Install'|@translate}</a></div>
 </div>
 {/foreach}

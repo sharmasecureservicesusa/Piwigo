@@ -33,8 +33,10 @@ if (!empty($_POST))
 trigger_notify('loc_begin_element_set_global');
 
 check_input_parameter('del_tags', $_POST, true, PATTERN_ID);
-check_input_parameter('associate', $_POST, false, PATTERN_ID);
+check_input_parameter('associate', $_POST, true, PATTERN_ID);
+check_input_parameter('move', $_POST, false, PATTERN_ID);
 check_input_parameter('dissociate', $_POST, false, PATTERN_ID);
+check_input_parameter('mf_albums', $_POST, true, PATTERN_ID);
 
 // +-----------------------------------------------------------------------+
 // |                            current selection                          |
@@ -51,7 +53,21 @@ if (isset($_POST['nb_photos_deleted']))
 }
 else if (isset($_POST['setSelected']))
 {
-  $collection = $page['cat_elements_id'];
+  // Here we don't use check_input_parameter because preg_match has a limit in
+  // the repetitive pattern. Found a limit to 3276 but may depend on memory.
+  //
+  // check_input_parameter('whole_set', $_POST, false, '/^\d+(,\d+)*$/');
+  //
+  // Instead, let's break the input parameter into pieces and check pieces one by one.
+  $collection = explode(',', $_POST['whole_set']);
+
+  foreach ($collection as $id)
+  {
+    if (!preg_match('/^\d+$/', $id))
+    {
+      fatal_error('[Hacking attempt] the input parameter "whole_set" is not valid');
+    }
+  }
 }
 else if (isset($_POST['selection']))
 {
@@ -149,34 +165,42 @@ DELETE
 
   if ('associate' == $action)
   {
-    associate_images_to_categories(
-      $collection,
-      array($_POST['associate'])
-      );
-
-    $_SESSION['page_infos'] = array(
-      l10n('Information data registered in database')
-      );
-
-    // let's refresh the page because we the current set might be modified
-    if ('no_album' == $page['prefilter'])
+    if (empty($_POST['associate']))
     {
-      $redirect = true;
-    }
-
-    else if ('no_virtual_album' == $page['prefilter'])
-    {
-      $category_info = get_cat_info($_POST['associate']);
-      if (empty($category_info['dir']))
+      $page['errors'][] = l10n('Select at least one album');
+    } else {
+      associate_images_to_categories(
+        $collection,
+        $_POST['associate']
+        );
+  
+      $_SESSION['page_infos'] = array(
+        l10n('Information data registered in database')
+        );
+  
+      // let's refresh the page because we the current set might be modified
+      if ('no_album' == $page['prefilter'])
       {
         $redirect = true;
+      }
+  
+      else if ('no_virtual_album' == $page['prefilter'])
+      {
+        foreach ($_POST['associate'] as $associate_cat_id)
+        {
+          $category_info = get_cat_info($associate_cat_id);
+          if (empty($category_info['dir']))
+          {
+            $redirect = true;
+          }
+        }
       }
     }
   }
 
   else if ('move' == $action)
   {
-    move_images_to_categories($collection, array($_POST['associate']));
+    move_images_to_categories($collection, array($_POST['move']));
 
     $_SESSION['page_infos'] = array(
       l10n('Information data registered in database')
@@ -190,7 +214,7 @@ DELETE
 
     else if ('no_virtual_album' == $page['prefilter'])
     {
-      $category_info = get_cat_info($_POST['associate']);
+      $category_info = get_cat_info($_POST['move']);
       if (empty($category_info['dir']))
       {
         $redirect = true;
@@ -206,31 +230,10 @@ DELETE
 
   else if ('dissociate' == $action)
   {
-    // physical links must not be broken, so we must first retrieve image_id
-    // which create virtual links with the category to "dissociate from".
-    $query = '
-SELECT id
-  FROM '.IMAGE_CATEGORY_TABLE.'
-    INNER JOIN '.IMAGES_TABLE.' ON image_id = id
-  WHERE category_id = '.$_POST['dissociate'].'
-    AND id IN ('.implode(',', $collection).')
-    AND (
-      category_id != storage_category_id
-      OR storage_category_id IS NULL
-    )
-;';
-    $dissociables = array_from_query($query, 'id');
+    $nb_dissociated = dissociate_images_from_category($collection, $_POST['dissociate']);
 
-    if (!empty($dissociables))
+    if ($nb_dissociated > 0)
     {
-      $query = '
-DELETE
-  FROM '.IMAGE_CATEGORY_TABLE.'
-  WHERE category_id = '.$_POST['dissociate'].'
-    AND image_id IN ('.implode(',', $dissociables).')
-';
-      pwg_query($query);
-
       $_SESSION['page_infos'] = array(
         l10n('Information data registered in database')
         );
@@ -393,15 +396,18 @@ DELETE
 
   else if ('delete_derivatives' == $action && !empty($_POST['del_derivatives_type']))
   {
-    $query='SELECT path,representative_ext FROM '.IMAGES_TABLE.'
-  WHERE id IN ('.implode(',', $collection).')';
-    $result = pwg_query($query);
-    while ($info = pwg_db_fetch_assoc($result))
+    $query = '
+SELECT
+    path,
+    representative_ext
+  FROM '.IMAGES_TABLE.'
+  WHERE id IN ('.implode(',', $collection).')
+;';
+    $elements = query2array($query);
+
+    foreach ($_POST['del_derivatives_type'] as $type)
     {
-      foreach( $_POST['del_derivatives_type'] as $type)
-      {
-        delete_element_derivatives($info, $type);
-      }
+      delete_derivatives_of_elements($elements, $type);
     }
   }
 
@@ -414,6 +420,186 @@ DELETE
     if ($_POST['regenerateError'] != '0')
     {
       $page['warnings'][] = l10n('%s photos can not be regenerated', $_POST['regenerateError']);
+    }
+  }
+
+  else if ('multi_fields' == $action)
+  {
+    $enabled = isset($_POST['mf_enable']) ? $_POST['mf_enable'] : array();
+    $enabled = array_flip($enabled);
+
+    if (count($enabled) == 0)
+    {
+      $page['errors'][] = l10n('Select at least one field');
+    }
+    else
+    {
+      $base = array(
+        'title'   => array('col' => 'name',    'post' => 'mf_title',   'mode' => 'mf_title_mode'),
+        'author'  => array('col' => 'author',  'post' => 'mf_author',  'mode' => 'mf_author_mode'),
+        'comment' => array('col' => 'comment', 'post' => 'mf_comment', 'mode' => 'mf_comment_mode'),
+      );
+
+      $update_cols = array();
+      foreach ($base as $key => $def)
+      {
+        if (isset($enabled[$key]))
+        {
+          $update_cols[] = $def['col'];
+        }
+      }
+
+      if (count($update_cols) > 0)
+      {
+        $datas = array();
+        foreach ($collection as $image_id)
+        {
+          $row = array('id' => $image_id);
+          foreach ($base as $key => $def)
+          {
+            if (isset($enabled[$key]))
+            {
+              $mode = $_POST[$def['mode']];
+              if ('empty' == $mode)
+              {
+                $row[$def['col']] = null;
+              }
+              else
+              {
+                $value = $_POST[$def['post']];
+                $row[$def['col']] = ($value === '') ? null : $value;
+              }
+            }
+          }
+          $datas[] = $row;
+        }
+
+        mass_updates(
+          IMAGES_TABLE,
+          array('primary' => array('id'), 'update' => $update_cols),
+          $datas
+          );
+      }
+
+      if (isset($enabled['albums']))
+      {
+        check_input_parameter('mf_albums_mode', $_POST, false, '/^(associate|dissociate)$/');
+        $mode = $_POST['mf_albums_mode'];
+
+        if (empty($_POST['mf_albums']))
+        {
+          $page['errors'][] = l10n('Select at least one album');
+        }
+        else
+        {
+          $album_ids = $_POST['mf_albums'];
+
+          if ('dissociate' == $mode)
+          {
+            foreach ($album_ids as $album_id)
+            {
+              dissociate_images_from_category($collection, $album_id);
+            }
+            $redirect = true;
+          }
+          else if ('associate' == $mode)
+          {
+            associate_images_to_categories($collection, $album_ids);
+          }
+        }
+      }
+
+      if (isset($enabled['tags']))
+      {
+        check_input_parameter('mf_tags_mode', $_POST, false, '/^(replace|add|empty|remove)$/');
+        $mode = $_POST['mf_tags_mode'];
+
+        if ('empty' == $mode)
+        {
+          $tags_of = array();
+          foreach ($collection as $image_id)
+          {
+            $tags_of[$image_id] = array();
+          }
+          set_tags_of($tags_of);
+        }
+        else if (empty($_POST['mf_tags']))
+        {
+          $page['errors'][] = l10n('Select at least one tag');
+        }
+        else
+        {
+          if ('remove' == $mode)
+          {
+            check_input_parameter('mf_tags', $_POST, true, PATTERN_ID);
+            $tag_ids = $_POST['mf_tags'];
+          }
+          else
+          {
+            $tag_ids = get_tag_ids($_POST['mf_tags']);
+          }
+          if ('replace' == $mode)
+          {
+            $tags_of = array();
+            foreach ($collection as $image_id)
+            {
+              $tags_of[$image_id] = $tag_ids;
+            }
+            set_tags_of($tags_of);
+          }
+          else if ('remove' == $mode)
+          {
+            $taglist_before = get_image_tag_ids($collection);
+
+            $query = '
+DELETE
+  FROM '.IMAGE_TAG_TABLE.'
+  WHERE image_id IN ('.implode(',', $collection).')
+    AND tag_id IN ('.implode(',', $tag_ids).')
+;';
+            pwg_query($query);
+
+            $taglist_after = get_image_tag_ids($collection);
+            $images_to_update = compare_image_tag_lists($taglist_before, $taglist_after);
+            update_images_lastmodified($images_to_update);
+
+            if (isset($_SESSION['bulk_manager_filter']['tags'])
+              && count(array_intersect($_SESSION['bulk_manager_filter']['tags'], $tag_ids)))
+            {
+              $redirect = true;
+            }
+          }
+          else if ('add' == $mode)
+          {
+            add_tags($tag_ids, $collection);
+          }
+        }
+      }
+
+      $mode_rules = array(
+        'title'   => array('post' => 'mf_title_mode',   'allowed' => array('replace', 'empty'),                'default' => 'replace'),
+        'author'  => array('post' => 'mf_author_mode',  'allowed' => array('replace', 'empty'),                'default' => 'replace'),
+        'comment' => array('post' => 'mf_comment_mode', 'allowed' => array('replace', 'empty'),                'default' => 'replace'),
+        'albums'  => array('post' => 'mf_albums_mode',  'allowed' => array('associate', 'dissociate'),         'default' => 'associate'),
+        'tags'    => array('post' => 'mf_tags_mode',    'allowed' => array('add', 'replace', 'empty', 'remove'),         'default' => 'add'),
+      );
+
+      $activity_fields = array();
+      foreach ($mode_rules as $field => $rule)
+      {
+        if (isset($enabled[$field]))
+        {
+          $mode = isset($_POST[$rule['post']]) ? $_POST[$rule['post']] : $rule['default'];
+          $activity_fields[$field] = in_array($mode, $rule['allowed'], true) ? $mode : $rule['default'];
+        }
+      }
+
+      pwg_activity('photo', $collection, 'edit', array('action' => 'multi_fields', 'fields' => $activity_fields));
+
+      if (empty($page['errors']))
+      {
+        $page['infos'][] = l10n('Information data registered in database');
+      }
     }
   }
 
@@ -437,153 +623,16 @@ $template->set_filenames(array('batch_manager_global' => 'batch_manager_global.t
 
 $base_url = get_root_url().'admin.php';
 
-$prefilters = array(
-  array('ID' => 'caddie', 'NAME' => l10n('Caddie')),
-  array('ID' => 'favorites', 'NAME' => l10n('Your favorites')),
-  array('ID' => 'last_import', 'NAME' => l10n('Last import')),
-  array('ID' => 'no_album', 'NAME' => l10n('With no album').' ('.l10n('Orphans').')'),
-  array('ID' => 'no_tag', 'NAME' => l10n('With no tag')),
-  array('ID' => 'duplicates', 'NAME' => l10n('Duplicates')),
-  array('ID' => 'all_photos', 'NAME' => l10n('All'))
-);
-
-if ($conf['enable_synchronization'])
-{
-  $prefilters[] = array('ID' => 'no_virtual_album', 'NAME' => l10n('With no virtual album'));
-  $prefilters[] = array('ID' => 'no_sync_md5sum', 'NAME' => l10n('With no checksum'));
-}
-
-function UC_name_compare($a, $b)
-{
-  return strcmp(strtolower($a['NAME']), strtolower($b['NAME']));
-}
-
-$prefilters = trigger_change('get_batch_manager_prefilters', $prefilters);
-
-// Sort prefilters by localized name.
-usort($prefilters, function ($a, $b) {
-  return strcmp(strtolower($a['NAME']), strtolower($b['NAME']));
-});
-
-$template->assign(
-  array(
-    'conf_checksum_compute_blocksize' => $conf['checksum_compute_blocksize'],
-    'prefilters' => $prefilters,
-    'filter' => $_SESSION['bulk_manager_filter'],
-    'selection' => $collection,
-    'all_elements' => $page['cat_elements_id'],
-    'START' => $page['start'],
-    'PWG_TOKEN' => get_pwg_token(),
-    'U_DISPLAY'=>$base_url.get_query_string_diff(array('display')),
-    'F_ACTION'=>$base_url.get_query_string_diff(array('cat','start','tag','filter')),
-   )
- );
-
-if (isset($page['no_md5sum_number']))
-{
-  $template->assign(
-    array(
-      'NB_NO_MD5SUM' => $page['no_md5sum_number'],
-    )
-  );
-}
+include(PHPWG_ROOT_PATH.'admin/include/batch_manager_filters.inc.php');
 
 // +-----------------------------------------------------------------------+
 // |                            caddie options                             |
 // +-----------------------------------------------------------------------+
 $template->assign('IN_CADDIE', 'caddie' == $page['prefilter']);
 
-
 // +-----------------------------------------------------------------------+
 // |                           global mode form                            |
 // +-----------------------------------------------------------------------+
-
-// privacy level
-foreach ($conf['available_permission_levels'] as $level)
-{
-  $level_options[$level] = l10n(sprintf('Level %d', $level));
-
-  if (0 == $level)
-  {
-    $level_options[$level] = l10n('Everybody');
-  }
-}
-$template->assign(
-  array(
-    'filter_level_options'=> $level_options,
-    'filter_level_options_selected' => isset($_SESSION['bulk_manager_filter']['level'])
-    ? $_SESSION['bulk_manager_filter']['level']
-    : 0,
-    )
-  );
-
-// tags
-$filter_tags = array();
-
-if (!empty($_SESSION['bulk_manager_filter']['tags']))
-{
-  $query = '
-SELECT
-    id,
-    name
-  FROM '.TAGS_TABLE.'
-  WHERE id IN ('.implode(',', $_SESSION['bulk_manager_filter']['tags']).')
-;';
-
-  $filter_tags = get_taglist($query);
-}
-
-$template->assign('filter_tags', $filter_tags);
-
-// in the filter box, which category to select by default
-$selected_category = array();
-
-if (isset($_SESSION['bulk_manager_filter']['category']))
-{
-  $selected_category = array($_SESSION['bulk_manager_filter']['category']);
-}
-else
-{
-  // we need to know the category in which the last photo was added
-  $query = '
-SELECT category_id
-  FROM '.IMAGE_CATEGORY_TABLE.'
-  ORDER BY image_id DESC
-  LIMIT 1
-;';
-  $result = pwg_query($query);
-  if (pwg_db_num_rows($result) > 0)
-  {
-    $row = pwg_db_fetch_assoc($result);
-    $selected_category[] = $row['category_id'];
-  }
-}
-
-$template->assign('filter_category_selected', $selected_category);
-
-// Dissociate from a category : categories listed for dissociation can only
-// represent virtual links. We can't create orphans. Links to physical
-// categories can't be broken.
-$associated_categories = array();
-
-if (count($page['cat_elements_id']) > 0)
-{
-  $query = '
-SELECT
-    DISTINCT(category_id) AS id
-  FROM '.IMAGE_CATEGORY_TABLE.' AS ic
-    JOIN '.IMAGES_TABLE.' AS i ON i.id = ic.image_id
-  WHERE ic.image_id IN ('.implode(',', $page['cat_elements_id']).')
-    AND (
-      ic.category_id != i.storage_category_id
-      OR i.storage_category_id IS NULL
-    )
-;';
-
-  $associated_categories = query2array($query, 'id', 'id');
-}
-
-$template->assign('associated_categories', $associated_categories);
 
 if (count($page['cat_elements_id']) > 0)
 {

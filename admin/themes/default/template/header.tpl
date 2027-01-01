@@ -6,11 +6,12 @@
 <html lang="{$lang_info.code}" dir="{$lang_info.direction}">
 <head>
 {if $SHOW_MOBILE_APP_BANNER}
-<meta name="apple-itunes-app" content="app-id=472225196">
+<meta name="apple-itunes-app" content="app-id=472225196, app-argument={$APP_ARGUMENT|escape}">
 {/if}
 <meta charset="{$CONTENT_ENCODING}">
+<meta name="referrer" content="same-origin">
 <title>{$GALLERY_TITLE} :: {$PAGE_TITLE}</title>
-<link rel="shortcut icon" type="image/x-icon" href="{$ROOT_URL}{$themeconf.icon_dir}/favicon.ico">
+<link rel="icon" type="image/svg+xml" href="{$ROOT_URL}{$themeconf.icon_dir}/piwigo.org-icon 1.svg">
 <link rel="stylesheet" type="text/css" href="{$ROOT_URL}admin/themes/default/fonts/open-sans/open-sans.css">
 
 {strip}
@@ -21,6 +22,7 @@
 
   {if $theme.load_css}
   {combine_css path="admin/themes/`$theme.id`/theme.css" order=-10}
+  {combine_css path="admin/themes/`$theme.id`/css/components/general.css" order=-9} {* Temporary solution *}
   {/if}
   {if !empty($theme.local_head)}
   {include file=$theme.local_head load_css=$theme.load_css}
@@ -60,6 +62,7 @@
   <div class="pwgHead-gallery-title">{$GALLERY_TITLE}</div>
 
   <div id="headActions">
+    <a href="#" id="global_search_trigger" class="tiptip" title="{'Global search'|translate}"><i class="icon-search"></i><span>{'Search'|translate}</span><kbd class="gsearch-head-kbd"></kbd></a>
     <span class="admin-head-username"><i class="icon-user"></i>{$USERNAME}</span>
 {*
     <a href="{$U_RETURN}" title="{'Visit Gallery'|translate}"><i class="icon-eye"></i><span>{'Visit Gallery'|translate}</span></a>
@@ -79,6 +82,8 @@
     <a href="{$U_LOGOUT}"><i class="icon-logout"></i><span>{'Logout'|translate}</span></a>
   </div>
 </div>
+
+{include file='include/global_search.inc.tpl'}
 
 <div style="clear:both;"></div>
 

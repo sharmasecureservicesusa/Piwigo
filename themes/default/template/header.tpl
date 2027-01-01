@@ -2,7 +2,7 @@
 <html lang="{$lang_info.code}" dir="{$lang_info.direction}">
 <head>
 {if $SHOW_MOBILE_APP_BANNER}
-<meta name="apple-itunes-app" content="app-id=472225196">
+<meta name="apple-itunes-app" content="app-id=472225196, app-argument={$APP_ARGUMENT|escape}">
 {/if}
 <meta charset="{$CONTENT_ENCODING}">
 <meta name="generator" content="Piwigo (aka PWG), see piwigo.org">
@@ -68,7 +68,7 @@
 {/if}
 </head>
 
-<body id="{$BODY_ID}">
+<body id="{$BODY_ID}" class="{foreach from=$BODY_CLASSES item=class}{$class} {/foreach}"  data-infos='{$BODY_DATA}'>
 
 <div id="the_page">
 
@@ -80,7 +80,7 @@
 </div>
 {/if}
 
-<div id="theHeader">{$PAGE_BANNER}</div>
+<div id="theHeader">{$PAGE_BANNER|default:''}</div>
 
 {if not empty($header_notes)}
 <div class="header_notes">

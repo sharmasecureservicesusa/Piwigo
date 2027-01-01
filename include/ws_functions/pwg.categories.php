@@ -20,7 +20,27 @@ function ws_categories_getImages($params, &$service)
 {
   global $user, $conf;
 
+  $params['cat_id'] = array_unique($params['cat_id']);
+
+  if (count($params['cat_id']) > 0)
+  {
+    // do the categories really exist?
+    $query = '
+SELECT id
+  FROM '.CATEGORIES_TABLE.'
+  WHERE id IN ('.implode(',', $params['cat_id']).')
+;';
+    $db_cat_ids = query2array($query, null, 'id');
+    $missing_cat_ids = array_diff($params['cat_id'], $db_cat_ids);
+
+    if (count($missing_cat_ids) > 0)
+    {
+      return new PwgError(404, 'cat_id {'.implode(',', $missing_cat_ids).'} not found');
+    }
+  }
+
   $images = array();
+  $total_images = 0;
 
   //------------------------------------------------- get the related categories
   $where_clauses = array();
@@ -45,7 +65,9 @@ function ws_categories_getImages($params, &$service)
     );
 
   $query = '
-SELECT id, name, permalink, image_order
+SELECT
+    id,
+    image_order
   FROM '. CATEGORIES_TABLE .'
   WHERE '. implode("\n    AND ", $where_clauses) .'
 ;';
@@ -79,7 +101,7 @@ SELECT id, name, permalink, image_order
     $order_by = empty($order_by) ? $conf['order_by'] : 'ORDER BY '.$order_by;
 
     $query = '
-SELECT SQL_CALC_FOUND_ROWS i.*, GROUP_CONCAT(category_id) AS cat_ids
+SELECT SQL_CALC_FOUND_ROWS i.*
   FROM '. IMAGES_TABLE .' i
     INNER JOIN '. IMAGE_CATEGORY_TABLE .' ON i.id=image_id
   WHERE '. implode("\n    AND ", $where_clauses) .'
@@ -90,54 +112,21 @@ SELECT SQL_CALC_FOUND_ROWS i.*, GROUP_CONCAT(category_id) AS cat_ids
 ;';
     $result = pwg_query($query);
 
+    $rows = array();
     while ($row = pwg_db_fetch_assoc($result))
     {
-      $image = array();
-      foreach (array('id', 'width', 'height', 'hit') as $k)
-      {
-        if (isset($row[$k]))
-        {
-          $image[$k] = (int)$row[$k];
-        }
-      }
-      foreach (array('file', 'name', 'comment', 'date_creation', 'date_available') as $k)
-      {
-        $image[$k] = $row[$k];
-      }
-      $image = array_merge($image, ws_std_get_urls($row));
-
-      $image_cats = array();
-      foreach (explode(',', $row['cat_ids']) as $cat_id)
-      {
-        $url = make_index_url(
-          array(
-            'category' => $cats[$cat_id],
-            )
-          );
-        $page_url = make_picture_url(
-          array(
-            'category' => $cats[$cat_id],
-            'image_id' => $row['id'],
-            'image_file' => $row['file'],
-            )
-          );
-        $image_cats[] = array(
-          'id' => (int)$cat_id,
-          'url' => $url,
-          'page_url' => $page_url,
-          );
-      }
-
-      $image['categories'] = new PwgNamedArray(
-        $image_cats,
-        'category',
-        array('id', 'url', 'page_url')
-        );
-      $images[] = $image;
+      $rows[] = $row;
     }
-  }
 
-  list($total_images) = pwg_db_fetch_row(pwg_query('SELECT FOUND_ROWS()'));
+    list($total_images) = pwg_db_fetch_row(pwg_query('SELECT FOUND_ROWS()'));
+    $total_images = (int)$total_images;
+
+    $images = ws_std_build_images(
+      $rows,
+      ws_std_parse_image_display($params['display'], ws_std_get_image_basics_fields(true)),
+      __FUNCTION__
+      );
+  }
 
   return array(
     'paging' => new PwgNamedStruct(
@@ -174,6 +163,12 @@ function ws_categories_getList($params, &$service)
     return new PwgError(WS_ERR_INVALID_PARAM, "Invalid thumbnail_size");
   }
 
+  if (!empty($params['limit']) and $params['recursive'])
+  {
+    return new PwgError(WS_ERR_INVALID_PARAM, 'Cannot use both recursive and limit parameters at the same time');
+  }
+
+  $output = [];
   $where = array('1=1');
   $join_type = 'INNER';
   $join_user = $user['id'];
@@ -218,18 +213,52 @@ function ws_categories_getList($params, &$service)
   }
 
   $query = '
-SELECT
+SELECT SQL_CALC_FOUND_ROWS
     id, name, comment, permalink, status,
     uppercats, global_rank, id_uppercat,
     nb_images, count_images AS total_nb_images,
     representative_picture_id, user_representative_picture_id, count_images, count_categories,
-    date_last, max_date_last, count_categories AS nb_categories
+    date_last, max_date_last, count_categories AS nb_categories,
+    image_order
   FROM '. CATEGORIES_TABLE .'
     '.$join_type.' JOIN '. USER_CACHE_CATEGORIES_TABLE .'
     ON id=cat_id AND user_id='.$join_user.'
-  WHERE '. implode("\n    AND ", $where) .'
+  WHERE '. implode("\n    AND ", $where);
+
+  if (isset($params['search']) and '' != $params['search'])
+  {
+    $query .= '
+    AND name LIKE \'%'.pwg_db_real_escape_string($params['search']).'%\'';
+    if (!isset($params['limit']))
+    {
+      $query .= ' LIMIT '.$conf["linked_album_search_limit"];
+    }
+  }
+
+  if (isset($params['limit']))
+  {
+    $query .= '
+  ORDER BY `rank` ASC 
+  LIMIT '.($params['limit'] + ($params['cat_id'] > 0 ? 1 : 0));
+  }
+
+  $query.= '
 ;';
   $result = pwg_query($query);
+
+  if (isset($params['limit']))
+  {
+    list($result_count) = pwg_db_fetch_row(pwg_query('SELECT FOUND_ROWS()'));
+    if ($params['cat_id'] > 0)
+    {
+      $result_count = $result_count - 1;
+    }
+    $output['limit'] = array(
+      'limited_to' => $params['limit'],
+      'total_cats' => intval($result_count),
+      'remaining_cats' => $result_count > $params['limit'] ? $result_count - $params['limit'] : 0,
+    );
+  }
 
   // management of the album thumbnail -- starts here
   $image_ids = array();
@@ -256,6 +285,8 @@ SELECT
     }
     else
     {
+      $row['name_raw'] = $row['name'];
+
       $row['name'] = strip_tags(
         trigger_change(
           'render_category_name',
@@ -265,13 +296,13 @@ SELECT
         );
     }
 
-    $row['comment'] = strip_tags(
-      trigger_change(
-        'render_category_description',
-        $row['comment'],
-        'ws_categories_getList'
-        )
-      );
+    $row['comment_raw'] = $row['comment'];
+
+    $row['comment'] = (string) trigger_change(
+      'render_category_description',
+      $row['comment'],
+      'ws_categories_getList'
+    );
 
     // management of the album thumbnail -- starts here
     //
@@ -337,6 +368,11 @@ SELECT representative_picture_id
     }
     unset($image_id);
     // management of the album thumbnail -- stops here
+
+    if (empty($row['image_order']))
+    {
+      $row['image_order'] = str_replace('ORDER BY ', '', $conf['order_by']);
+    }
 
     $cats[] = $row;
   }
@@ -455,13 +491,13 @@ SELECT id, path, representative_ext
     return categories_flatlist_to_tree($cats);
   }
 
-  return array(
-    'categories' => new PwgNamedArray(
-      $cats,
-      'category',
-      ws_std_get_category_xml_attributes()
-      )
-    );
+  $output['categories'] = new PwgNamedArray(
+    $cats,
+    'category',
+    ws_std_get_category_xml_attributes()
+  );
+
+  return $output;
 }
 
 /**
@@ -474,6 +510,14 @@ SELECT id, path, representative_ext
  */
 function ws_categories_getAdminList($params, &$service)
 {
+  global $conf;
+
+  if (!isset($params['additional_output']))
+  {
+    $params['additional_output'] = "";
+  }
+  $params['additional_output'] = array_map('trim', explode(',', $params['additional_output']));
+
   $query = '
 SELECT category_id, COUNT(*) AS counter
   FROM '. IMAGE_CATEGORY_TABLE .'
@@ -481,17 +525,60 @@ SELECT category_id, COUNT(*) AS counter
 ;';
   $nb_images_of = query2array($query, 'category_id', 'counter');
 
+  // pwg_db_real_escape_string
+
+  $where = array('1=1');
+
+  if (!$params['recursive'])
+  {
+    if ($params['cat_id']>0)
+    {
+      $where[] = '(
+        id_uppercat = '. (int)($params['cat_id']) .'
+        OR id='.(int)($params['cat_id']).'
+      )';
+    }
+    else
+    {
+      $where[] = 'id_uppercat IS NULL';
+    }
+  }
+  elseif ($params['cat_id']>0)
+  {
+    $where[] = 'uppercats '. DB_REGEX_OPERATOR .' \'(^|,)'.
+      (int)($params['cat_id']) .'(,|$)\'';
+  }
+
   $query = '
-SELECT id, name, comment, uppercats, global_rank, dir, status
+SELECT SQL_CALC_FOUND_ROWS id, name, comment, uppercats, global_rank, dir, status, image_order
   FROM '. CATEGORIES_TABLE .'
+  WHERE '. implode("\n    AND ", $where);
+
+  if (isset($params["search"]) and $params['search'] != "") 
+  {
+    $query .= ' 
+  AND name LIKE \'%'.pwg_db_real_escape_string($params["search"]).'%\'
+  LIMIT '.$conf["linked_album_search_limit"];
+  }
+
+  $query .= '
 ;';
   $result = pwg_query($query);
+
+  list($counter) = pwg_db_fetch_row(pwg_query('SELECT FOUND_ROWS()'));
 
   $cats = array();
   while ($row = pwg_db_fetch_assoc($result))
   {
     $id = $row['id'];
     $row['nb_images'] = isset($nb_images_of[$id]) ? $nb_images_of[$id] : 0;
+
+    $cat_display_name = get_cat_display_name_cache(
+      $row['uppercats'],
+      'admin.php?page=album-'
+    );
+
+    $row['name_raw'] = $row['name'];
 
     $row['name'] = strip_tags(
       trigger_change(
@@ -500,21 +587,56 @@ SELECT id, name, comment, uppercats, global_rank, dir, status
         'ws_categories_getAdminList'
         )
       );
-    $row['fullname'] = strip_tags(
-      get_cat_display_name_cache(
-        $row['uppercats'],
-        null
-        )
-      );
-    $row['comment'] = strip_tags(
-      trigger_change(
-        'render_category_description',
-        $row['comment'],
-        'ws_categories_getAdminList'
-        )
-      );
+    $row['fullname'] = strip_tags($cat_display_name);
+
+    $row['comment_raw'] = $row['comment'];
+    $row['comment'] = trigger_change(
+      'render_category_description',
+      $row['comment'] ?? '',
+      'ws_categories_getAdminList'
+    );
+
+    if (empty($row['image_order']))
+    {
+      $row['image_order'] = str_replace('ORDER BY ', '', $conf['order_by']);
+    }
+
+    if (in_array('full_name_with_admin_links', $params['additional_output']))
+    {
+      $row["full_name_with_admin_links"] = $cat_display_name;
+    }
 
     $cats[] = $row;
+  }
+
+  if (!$params['recursive'])
+  {
+    $cats_ids = array_column($cats, 'id');
+    $nb_subcats_of = array();
+    if (!empty($cats_ids))
+    {
+      $query = '
+SELECT 
+    id_uppercat, 
+    COUNT(*) AS nb_subcats
+  FROM '. CATEGORIES_TABLE .'
+  WHERE id_uppercat IN ('. implode(',', $cats_ids ) .')
+  GROUP BY id_uppercat
+';
+
+      $nb_subcats_of = query2array($query, 'id_uppercat', 'nb_subcats');
+    }
+
+    foreach ($cats as $idx => $cat)
+    {
+      $cats[$idx]['nb_categories'] = intval($nb_subcats_of[ $cat['id'] ] ?? 0);
+    }
+  }
+
+  $limit_reached = false;
+  if ($counter > $conf["linked_album_search_limit"])
+  {
+    $limit_reached = true;
   }
 
   usort($cats, 'global_rank_compare');
@@ -522,7 +644,92 @@ SELECT id, name, comment, uppercats, global_rank, dir, status
     'categories' => new PwgNamedArray(
       $cats,
       'category',
-      array('id', 'nb_images', 'name', 'uppercats', 'global_rank', 'status')
+      array('id', 'nb_images', 'name', 'uppercats', 'global_rank', 'status', 'test')
+    ),
+    'limit' => $conf["linked_album_search_limit"],
+    'limit_reached' => $limit_reached,
+    );
+}
+
+/**
+ * API method
+ * Returns the photos of an album, without permission check
+ * @param mixed[] $params
+ *    @option int cat_id
+ *    @option int per_page
+ *    @option int page
+ */
+function ws_categories_getAdminImages($params, &$service)
+{
+  global $conf;
+
+  if (!is_admin())
+  {
+    return new PwgError(401, 'Access denied');
+  }
+
+  $query = '
+SELECT
+    id,
+    image_order
+  FROM '. CATEGORIES_TABLE .'
+  WHERE id = '. $params['cat_id'] .'
+;';
+  $categories = query2array($query);
+  if (count($categories) == 0)
+  {
+    return new PwgError(404, 'cat_id {'. $params['cat_id'] .'} not found');
+  }
+
+  $order_by = $conf['order_by'];
+  if (!empty($categories[0]['image_order']))
+  {
+    $order_by = 'ORDER BY '. $categories[0]['image_order'];
+  }
+
+  $query = '
+SELECT SQL_CALC_FOUND_ROWS
+    i.*
+  FROM '. IMAGES_TABLE .' AS i
+    INNER JOIN '. IMAGE_CATEGORY_TABLE .' AS ic ON ic.image_id = i.id
+  WHERE ic.category_id = '. $params['cat_id'] .'
+  '. $order_by .'
+  LIMIT '. $params['per_page'] .'
+  OFFSET '. ($params['per_page'] * $params['page']) .'
+;';
+  $result = pwg_query($query);
+
+  list($total_images) = pwg_db_fetch_row(pwg_query('SELECT FOUND_ROWS()'));
+
+  $images = array();
+  while ($row = pwg_db_fetch_assoc($result))
+  {
+    $image = array(
+      'id' => $row['id'],
+      'file' => $row['file'],
+      'name' => strip_tags(trigger_change('render_element_name', $row['name'], __FUNCTION__) ?? ''),
+      'width' => $row['width'],
+      'height' => $row['height'],
+      'date_creation' => $row['date_creation'],
+      'date_available' => $row['date_available'],
+      );
+
+    $images[] = array_merge($image, ws_std_get_urls($row));
+  }
+
+  return array(
+    'paging' => new PwgNamedStruct(
+      array(
+        'page' => $params['page'],
+        'per_page' => $params['per_page'],
+        'count' => count($images),
+        'total_count' => $total_images,
+        )
+      ),
+    'images' => new PwgNamedArray(
+      $images,
+      'image',
+      ws_std_get_image_xml_attributes()
       )
     );
 }
@@ -542,6 +749,19 @@ function ws_categories_add($params, &$service)
 {
   include_once(PHPWG_ROOT_PATH.'admin/include/functions.php');
 
+  global $conf;
+
+  if (isset($params['pwg_token']) and get_pwg_token() != $params['pwg_token'])
+  {
+    return new PwgError(403, 'Invalid security token');
+  }
+
+  if (!empty($params['position']) and in_array($params['position'], array('first','last')))
+  {
+    //TODO make persistent with user prefs
+    $conf['newcat_default_position'] = $params["position"];
+  }
+
   $options = array();
   if (!empty($params['status']) and in_array($params['status'], array('private','public')))
   {
@@ -550,12 +770,11 @@ function ws_categories_add($params, &$service)
 
   if (!empty($params['comment']))
   {
-    // TODO do not strip tags if pwg_token is provided (and valid)
-    $options['comment'] = strip_tags($params['comment']);
+    $options['comment'] = (!$conf['allow_html_descriptions'] or !isset($params['pwg_token'])) ? strip_tags($params['comment']) : $params['comment'];
   }
-
+  
   $creation_output = create_virtual_category(
-    strip_tags($params['name']), // TODO do not strip tags if pwg_token is provided (and valid)
+    (!$conf['allow_html_descriptions'] or !isset($params['pwg_token'])) ? strip_tags($params['name']) : $params['name'],
     $params['parent'],
     $options
     );
@@ -581,7 +800,7 @@ function ws_categories_setRank($params, &$service)
 {
   // does the category really exist?
   $query = '
-SELECT id, id_uppercat, rank
+SELECT id, id_uppercat, `rank`
   FROM '.CATEGORIES_TABLE.'
   WHERE id IN ('.implode(',',$params['category_id']).')
 ;';
@@ -658,10 +877,21 @@ SELECT id
  * @param mixed[] $params
  *    @option int cat_id
  *    @option string name (optional)
+ *    @option string status (optional)
+ *    @option bool visible (optional)
  *    @option string comment (optional)
+ *    @option bool commentable (optional)
+ *    @option bool apply_commentable_to_subalbums (optional)
  */
 function ws_categories_setInfo($params, &$service)
 {
+  global $conf;
+
+  if (isset($params['pwg_token']) and get_pwg_token() != $params['pwg_token'])
+  {
+    return new PwgError(403, 'Invalid security token');
+  }
+
   // does the category really exist?
   $query = '
 SELECT *
@@ -694,7 +924,21 @@ SELECT *
     'id' => $params['category_id'],
     );
 
-  $info_columns = array('name', 'comment',);
+  foreach (array('visible', 'commentable') as $param_name)
+  {
+    if (isset($params[$param_name]) and !preg_match('/^(true|false)$/i', $params[$param_name]))
+    {
+      return new PwgError(WS_ERR_INVALID_PARAM, 'Invalid param '.$param_name.' : '.$params[$param_name]);
+    }
+  }
+
+  if (!empty($params['visible']) and ($params['visible'] != $category['visible']))
+  {
+    include_once(PHPWG_ROOT_PATH.'admin/include/functions.php');
+    set_cat_visible(array($params['category_id']), $params['visible']);
+  }
+
+  $info_columns = array('name', 'comment','commentable');
 
   $perform_update = false;
   foreach ($info_columns as $key)
@@ -702,9 +946,22 @@ SELECT *
     if (isset($params[$key]))
     {
       $perform_update = true;
-      // TODO do not strip tags if pwg_token is provided (and valid)
-      $update[$key] = strip_tags($params[$key]);
+      $update[$key] = (!$conf['allow_html_descriptions'] or !isset($params['pwg_token'])) ? strip_tags($params[$key]) : $params[$key];
     }
+  }
+
+  if (isset($params['commentable']) && isset($params['apply_commentable_to_subalbums']) && $params['apply_commentable_to_subalbums'])
+  {
+    $subcats = get_subcat_ids(array($params['category_id']));
+    if (count($subcats) > 0)
+    {
+      $query = '
+UPDATE '.CATEGORIES_TABLE.'
+  SET commentable = \''.$params['commentable'].'\'
+  WHERE id IN ('.implode(',', $subcats).')
+;';
+      pwg_query($query);
+    }  
   }
 
   if ($perform_update)
@@ -717,6 +974,60 @@ SELECT *
   }
 
   pwg_activity('album', $params['category_id'], 'edit', array('fields' => implode(',', array_keys($update))));
+}
+
+/**
+ * API method
+ * Returns the representative photo of albums, without permission check
+ * @param mixed[] $params
+ *    @option int[] category_id
+ *    @option string thumbnail_size
+ */
+function ws_categories_getRepresentative($params, &$service)
+{
+  if (!is_admin())
+  {
+    return new PwgError(401, 'Access denied');
+  }
+
+  if (!in_array($params['thumbnail_size'], array_keys(ImageStdParams::get_defined_type_map())))
+  {
+    return new PwgError(WS_ERR_INVALID_PARAM, "Invalid thumbnail_size");
+  }
+
+  $query = '
+SELECT
+    c.id AS category_id,
+    i.id,
+    i.path,
+    i.file,
+    i.representative_ext,
+    i.width,
+    i.height,
+    i.rotation
+  FROM '. CATEGORIES_TABLE .' AS c
+    INNER JOIN '. IMAGES_TABLE .' AS i ON i.id = c.representative_picture_id
+  WHERE c.id IN ('. implode(',', $params['category_id']) .')
+;';
+  $result = pwg_query($query);
+
+  $representatives = array();
+  while ($row = pwg_db_fetch_assoc($result))
+  {
+    $representatives[] = array(
+      'category_id' => $row['category_id'],
+      'image_id' => $row['id'],
+      'tn_url' => DerivativeImage::url($params['thumbnail_size'], $row),
+      );
+  }
+
+  return array(
+    'representatives' => new PwgNamedArray(
+      $representatives,
+      'representative',
+      array('category_id', 'image_id')
+      )
+    );
 }
 
 /**
@@ -985,9 +1296,10 @@ function ws_categories_move($params, &$service)
 
   // we can't move physical categories
   $categories_in_db = array();
+  $update_cat_ids = array();
 
   $query = '
-SELECT id, name, dir
+SELECT id, name, dir, uppercats
   FROM '. CATEGORIES_TABLE .'
   WHERE id IN ('. implode(',', $category_ids) .')
 ;';
@@ -995,6 +1307,7 @@ SELECT id, name, dir
   while ($row = pwg_db_fetch_assoc($result))
   {
     $categories_in_db[ $row['id'] ] = $row;
+    $update_cat_ids = array_merge($update_cat_ids, array_slice(explode(',', $row['uppercats']), 0, -1));
 
     // we break on error at first physical category detected
     if (!empty($row['dir']))
@@ -1052,6 +1365,164 @@ SELECT id, name, dir
   {
     return new PwgError(403, implode('; ', $page['errors']));
   }
+
+  $query = '
+  SELECT uppercats
+    FROM '. CATEGORIES_TABLE .'
+    WHERE id IN ('. implode(',', $category_ids) .')
+  ;';
+  $result = pwg_query($query);
+  while ($row = pwg_db_fetch_assoc($result))
+  {
+    $cat_display_name = get_cat_display_name_cache(
+      $row['uppercats'],
+      'admin.php?page=album-'
+    );
+    $update_cat_ids = array_merge($update_cat_ids, array_slice(explode(',', $row['uppercats']), 0, -1));
+  }
+
+  $query = '
+SELECT
+    category_id,
+    COUNT(*) AS nb_photos
+  FROM '.IMAGE_CATEGORY_TABLE.'
+  GROUP BY category_id
+;';
+  
+  $nb_photos_in = query2array($query, 'category_id', 'nb_photos');
+
+  $update_cats = [];
+  foreach (array_unique($update_cat_ids) as $update_cat)
+  {
+    $nb_sub_photos = 0;
+    $sub_cat_without_parent = array_diff(get_subcat_ids(array($update_cat)), array($update_cat));
+
+    foreach ($sub_cat_without_parent as $id_sub_cat)
+    {
+      $nb_sub_photos += isset($nb_photos_in[$id_sub_cat]) ? $nb_photos_in[$id_sub_cat] : 0;
+    }
+
+    $update_cats[] = array(
+      'cat_id' => $update_cat,
+      'nb_sub_photos' => $nb_sub_photos,
+    );
+  }
+
+  return array(
+    'new_ariane_string' => $cat_display_name,
+    'updated_cats' => $update_cats,
+  );
+}
+
+/**
+ * API method
+ * Return the number of orphan photos if an album is deleted
+ * @since 12
+ */
+function ws_categories_calculateOrphans($param, &$service)
+{
+  global $conf;
+
+  $category_id = $param['category_id'][0];
+
+  $query = '
+SELECT DISTINCT 
+    category_id
+  FROM 
+    '.IMAGE_CATEGORY_TABLE.'
+  WHERE 
+    category_id = '.$category_id.'
+  LIMIT 1';
+  $result = pwg_query($query);
+  $category['has_images'] = pwg_db_num_rows($result)>0 ? true : false;
+
+  // number of sub-categories
+  $subcat_ids = get_subcat_ids(array($category_id));
+
+  $category['nb_subcats'] = count($subcat_ids) - 1;
+
+  // total number of images under this category (including sub-categories)
+  $query = '
+SELECT DISTINCT
+    (image_id)
+  FROM 
+    '.IMAGE_CATEGORY_TABLE.'
+  WHERE 
+    category_id IN ('.implode(',', $subcat_ids).')
+  ;';
+  $image_ids_recursive = query2array($query, null, 'image_id');
+
+  $category['nb_images_recursive'] = count($image_ids_recursive);
+
+  // number of images that would become orphan on album deletion
+  $category['nb_images_becoming_orphan'] = 0;
+  $category['nb_images_associated_outside'] = 0;
+
+  if ($category['nb_images_recursive'] > 0)
+  {
+    // if we don't have "too many" photos, it's faster to compute the orphans with MySQL
+    if ($category['nb_images_recursive'] < 1000)
+    {
+      $query = '
+  SELECT DISTINCT
+      (image_id)
+    FROM 
+      '.IMAGE_CATEGORY_TABLE.'
+    WHERE 
+      category_id 
+    NOT IN 
+      ('.implode(',', $subcat_ids).')
+    AND 
+      image_id 
+    IN 
+      ('.implode(',', $image_ids_recursive).')
+  ;';
+
+    $image_ids_associated_outside = query2array($query, null, 'image_id');
+    $category['nb_images_associated_outside'] = count($image_ids_associated_outside);
+
+    $image_ids_becoming_orphan = array_diff($image_ids_recursive, $image_ids_associated_outside);
+    $category['nb_images_becoming_orphan'] = count($image_ids_becoming_orphan);
+  }
+  // else it's better to avoid sending a huge SQL request, we compute the orphan list with PHP
+    else
+    {
+    $image_ids_recursive_keys = array_flip($image_ids_recursive);
+
+    $query = '
+  SELECT
+      image_id
+    FROM 
+      '.IMAGE_CATEGORY_TABLE.'
+    WHERE 
+      category_id 
+    NOT IN 
+      ('.implode(',', $subcat_ids).')
+  ;';
+    $image_ids_associated_outside = query2array($query, null, 'image_id');
+    $image_ids_not_orphan = array();
+
+    foreach ($image_ids_associated_outside as $image_id)
+    {
+      if (isset($image_ids_recursive_keys[$image_id]))
+      {
+        $image_ids_not_orphan[] = $image_id;
+      }
+    }
+
+    $category['nb_images_associated_outside'] = count(array_unique($image_ids_not_orphan));
+    $image_ids_becoming_orphan = array_diff($image_ids_recursive, $image_ids_not_orphan);
+    $category['nb_images_becoming_orphan'] = count($image_ids_becoming_orphan);
+  }
+}
+
+  $output[] = array(
+    'nb_images_associated_outside' => $category['nb_images_associated_outside'],
+    'nb_images_becoming_orphan' => $category['nb_images_becoming_orphan'],
+    'nb_images_recursive' => $category['nb_images_recursive'],
+  );
+  
+  return $output;
 }
 
 ?>

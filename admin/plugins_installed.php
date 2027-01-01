@@ -44,43 +44,20 @@ $action_url = $base_url.'&amp;plugin='.'%s'.'&amp;pwg_token='.$pwg_token;
 
 $plugins = new plugins();
 
-//--------------------------------------------------perform requested actions
-if (isset($_GET['action']) and isset($_GET['plugin']))
-{
-  if (!is_webmaster())
-  {
-    $page['errors'][] = l10n('Webmaster status is required.');
-  }
-  else
-  {
-    check_pwg_token();
-
-    $page['errors'] = $plugins->perform_action($_GET['action'], $_GET['plugin']);
-
-    if (empty($page['errors']))
-    {
-      if ($_GET['action'] == 'activate' or $_GET['action'] == 'deactivate')
-      {
-        $template->delete_compiled_templates();
-        $persistent_cache->purge(true);
-      }
-
-      $redirect_url = $base_url;
-      if ('activate' == $_GET['action'])
-      {
-        $redirect_url.= '&show_inactive';
-      }
-
-      redirect($redirect_url);
-    }
-  }
-}
-
 //--------------------------------------------------------Incompatible Plugins
 if (isset($_GET['incompatible_plugins']))
 {
+  $incompatible_plugins_raw = $plugins->get_incompatible_plugins();
+
+  if (false === $incompatible_plugins_raw)
+  {
+    echo json_encode(array());
+    exit;
+  }
+
   $incompatible_plugins = array();
-  foreach ($plugins->get_incompatible_plugins() as $plugin => $version)
+
+  foreach ($incompatible_plugins_raw as $plugin => $version)
   {
     if ($plugin == '~~expire~~') continue;
     $incompatible_plugins[] = $plugin;
@@ -129,12 +106,23 @@ foreach($plugins->fs_plugins as $plugin_id => $fs_plugin)
     $setting_url = $settings_url_for_plugin_deprec[$plugin_id];
   } else if ($fs_plugin['hasSettings']) { // new version
     $setting_url = "admin.php?page=plugin-".$plugin_id;
+
+    if (preg_match('/^piwigo-(videojs|openstreetmap)$/', $plugin_id))
+    {
+      $setting_url = str_replace('piwigo-', 'piwigo_', $setting_url);
+    }
   }
+
+  $url_to_replace = array(
+    'http://piwigo.org/ext',
+    'https://piwigo.org/ext'
+  );
+  $visit_url = str_replace($url_to_replace, PEM_URL, $fs_plugin['uri']);
 
   $tpl_plugin = array(
     'ID' => $plugin_id,
     'NAME' => $fs_plugin['name'],
-    'VISIT_URL' => $fs_plugin['uri'],
+    'VISIT_URL' => $visit_url,
     'VERSION' => $fs_plugin['version'],
     'DESC' => $fs_plugin['description'],
     'AUTHOR' => $fs_plugin['author'],
@@ -187,11 +175,13 @@ if (count($missing_plugin_ids) > 0)
   {
     $tpl_plugins[] = array(
       'NAME' => $plugin_id,
+      'ID' => $plugin_id,
       'VERSION' => $plugins->db_plugins_by_id[$plugin_id]['version'],
       'DESC' => l10n('ERROR: THIS PLUGIN IS MISSING BUT IT IS INSTALLED! UNINSTALL IT NOW.'),
       'U_ACTION' => sprintf($action_url, $plugin_id),
       'STATE' => 'missing',
       );
+      $count_types_plugins['missing']++;
   }
   $template->append('plugin_states', 'missing');
 }
@@ -218,6 +208,10 @@ $template->assign(
     'base_url' => $base_url,
     'show_details' => $show_details,
     'max_inactive_before_hide' => isset($_GET['show_inactive']) ? 999 : 8,
+    'isWebmaster' => (is_webmaster()) ? 1 : 0,
+    'ADMIN_PAGE_TITLE' => l10n('Plugins'),
+    'view_selector' => userprefs_get_param('plugin-manager-view', 'classic'),
+    'CONF_ENABLE_EXTENSIONS_INSTALL' => $conf['enable_extensions_install'],
     )
   );
 

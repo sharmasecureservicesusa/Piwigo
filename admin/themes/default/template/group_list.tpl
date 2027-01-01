@@ -1,26 +1,26 @@
 {include file='include/colorbox.inc.tpl'}
 {footer_script}
 var pwg_token = "{$PWG_TOKEN}";
-var str_member_default = "{'member'|@translate}"
-var str_members_default = "{'members'|@translate}"
-var str_group_created = "{'Group added'|@translate}"
-var str_renaming_done = "{'Group renamed'|@translate}"
-var str_name_taken = "{'Name is already taken'|@translate}"
-var str_name_not_empty = "{'Name field must not be empty'|@translate}"
-var str_group_deleted = '{'Group "%s" succesfully deleted'|@translate}'
+var str_member_default = "{'member'|@translate|@escape:'javascript'}"
+var str_members_default = "{'members'|@translate|@escape:'javascript'}"
+var str_group_created = "{'Group added'|@translate|@escape:'javascript'}"
+var str_renaming_done = "{'Group renamed'|@translate|@escape:'javascript'}"
+var str_name_taken = "{'Name is already taken'|@translate|@escape:'javascript'}"
+var str_name_not_empty = "{'Name field must not be empty'|@translate|@escape:'javascript'}"
+var str_group_deleted = '{'Group "%s" succesfully deleted'|@translate|@escape:'javascript'}'
 var str_groups_deleted = '{'Groups \{%s\} succesfully deleted'|@translate}'
-var str_set_default = "{'Set as group for new users'|@translate}"
-var str_unset_default = "{'Unset as group for new users'|@translate}"
-var str_delete = '{'Are you sure you want to delete group "%s"?'|@translate}'
-var str_yes_delete_confirmation = "{'Yes, delete'|@translate}"
-var str_no_delete_confirmation = "{"No, I have changed my mind"|@translate}"
-var str_user_associated = "{"User associated"|@translate}"
-var str_user_dissociate = "{'Dissociate user from this group'|translate}"
-var str_user_dissociated = '{'User "%s" dissociated from this group'|@translate}'
-var str_user_list = "{'Manage the members'|translate}"
+var str_set_default = "{'Set as group for new users'|@translate|@escape:'javascript'}"
+var str_unset_default = "{'Unset as group for new users'|@translate|@escape:'javascript'}"
+var str_delete = '{'Are you sure you want to delete group "%s"?'|@translate|@escape:'javascript'}'
+var str_yes_delete_confirmation = "{'Yes, delete'|@translate|@escape:'javascript'}"
+var str_no_delete_confirmation = "{"No, I have changed my mind"|@translate|@escape:'javascript'}"
+var str_user_associated = "{"User associated"|@translate|@escape:'javascript'}"
+var str_user_dissociate = "{'Dissociate user from this group'|translate|@escape:'javascript'}"
+var str_user_dissociated = '{'User "%s" dissociated from this group'|@translate|@escape:'javascript'}'
+var str_user_list = "{'Manage the members'|translate|@escape:'javascript'}"
 var str_merged_into = '{'Group(s) \{%s1\} succesfully merged into "%s2"'|@translate}'
-var str_copy = '{' (copy)'|@translate}'
-var str_other_copy = '{' (copy %s)'|@translate}'
+var str_copy = '{' (copy)'|@translate|@escape:'javascript'}'
+var str_other_copy = '{' (copy %s)'|@translate|@escape:'javascript'}'
 
 var serverKey = '{$CACHE_KEYS.users}'
 var serverId = '{$CACHE_KEYS._hash}'
@@ -71,18 +71,23 @@ usersCache.selectize(jQuery('select.UserSearch'));
     </div>
     <div class="groupHeader">
       <div class="groupIcon"> 
-        <div class="icon-users-1 {$grp_color}"></div>
-        <div class="groupMessage icon-ok"></div>
-        <div class="groupError icon-cancel"></div>
+        <div class="icon-users-1 
+    {if isset($grp_color)}
+      {$grp_color}
+    {/if}">
+        </div>
+        <div class="groupMessage icon-ok-circled icon-green"></div>
+        <div class="groupError icon-cancel-circled"></div>
       </div>
 
       <div class="icon-star not-in-selection-mode is-default-token{if !$grp_is_default} deactivate{/if}" ></div> 
      
       <div class="icon-ellipsis-vert group-dropdown-options not-in-selection-mode">
         <div id="GroupOptions" class="dropdown">
-          <option class="icon-docs dropdown-option" id="GroupDuplicate" value="duplicate">{'Duplicate'|@translate}</option>
-          <option class="icon-trash dropdown-option" id="GroupDelete" value="delete">{'Delete'|@translate}</option>
-          <option class="icon-star dropdown-option" id="GroupDefault" value="delete"></option>
+          <div class="icon-docs dropdown-option" id="GroupDuplicate" value="duplicate">{'Duplicate'|@translate}</div>
+          <div class="icon-trash dropdown-option" id="GroupDelete" value="delete">{'Delete'|@translate}</div>
+          <div class="icon-star dropdown-option" id="GroupDefault" value="delete"></div>
+          <a class="icon-pulse dropdown-option group-activity" href="admin.php?page=user_activity&group={$grp_id}">{'Activity'|@translate}</a>
         </div>
       </div>
 
@@ -149,13 +154,13 @@ usersCache.selectize(jQuery('select.UserSearch'));
       </select>
     </div>
     
-    <button class="icon-ok ConfirmMergeButton">Confirm merge</button>
-    <a id="CancelMerge" onclick="updateSelectionPanel('Selection')">Cancel</a>
+    <button class="icon-ok ConfirmMergeButton">{'Confirm merge'|@translate}</button>
+    <a id="CancelMerge" onclick="updateSelectionPanel('Selection')">{'Cancel'|@translate}</a>
    </div>
  
 
    <div id="ConfirmGroupAction">
-    <p>You are about to delete <span class="number-Selected">0</span> groups, are you sure?</p>
+    <p>{'You are about to delete %s groups, are you sure?'|translate:'<span class="number-Selected">0</span>'}</p>
     <button class="icon-ok ConfirmDeleteButton">{'Yes, delete'|@translate}</button>
     <a id="CancelDelete" onclick="updateSelectionPanel('Selection')">{"No, I have changed my mind"|@translate}</a>
     </div>
@@ -168,7 +173,7 @@ usersCache.selectize(jQuery('select.UserSearch'));
   <div class="groups">
 
     <div id="addGroupForm" class="GroupContainer">
-      <div class="groupError icon-cancel"></div>
+      <div class="groupError icon-cancel-circled"></div>
       <div class="addGroupBlock">
         <div class="icon-plus-circled icon-blue icon-blue-full"></div>
         <p id="addGroup">{'Add group'|translate}</p>
@@ -177,7 +182,7 @@ usersCache.selectize(jQuery('select.UserSearch'));
         <fieldset>
            <div class="addGroupFormLabelAndInput">
             <label class="addGroupLabel" for="addGroupNameInput">{'Group name'|translate}</label>
-            <input type="text" id="addGroupNameInput" name="groupname" maxlength="50" size="20" placeholder="Photographers...">
+            <input type="text" id="addGroupNameInput" name="groupname" maxlength="50" size="20" placeholder="{'Photographers...'|translate}">
           </div>
           <div class="actionButtons">
             <button name="submit" type="submit" class="buttonLike">
@@ -261,14 +266,3 @@ usersCache.selectize(jQuery('select.UserSearch'));
 </div>
 </div>
 
-<style>
-
-.GroupContainer[data-default="1"] .dropdown::after {
-  left: 183px
-}
-
-.GroupContainer[data-default="0"] .dropdown::after {
-  left: 250px
-}
-
-</style>

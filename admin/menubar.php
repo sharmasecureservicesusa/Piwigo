@@ -11,6 +11,10 @@ if (!defined('PHPWG_ROOT_PATH'))
   die ("Hacking attempt!");
 }
 
+if (!is_webmaster())
+{
+  $page['warnings'][] = str_replace('%s', l10n('user_status_webmaster'), l10n('%s status is required to edit parameters.'));
+}
 
 function abs_fn_cmp($a, $b)
 {
@@ -48,9 +52,7 @@ $menu = new BlockManager('menubar');
 $menu->load_registered_blocks();
 $reg_blocks = $menu->get_registered_blocks();
 
-$mb_conf = @$conf[ 'blk_'.$menu->get_id() ];
-if ( is_string($mb_conf) )
-  $mb_conf = unserialize( $mb_conf );
+$mb_conf = safe_unserialize(@$conf[ 'blk_'.$menu->get_id() ]);
 if ( !is_array($mb_conf) )
   $mb_conf=array();
 
@@ -69,7 +71,7 @@ foreach ($reg_blocks as $id => $block)
 }
 
 
-if ( isset($_POST['submit']) )
+if ( isset($_POST['submit']) and is_webmaster())
 {
   foreach ( $mb_conf as $id => $pos )
   {
@@ -132,7 +134,12 @@ UPDATE '.CONFIG_TABLE.'
   ';
   pwg_query($query);
 
-  $page['infos'][] = l10n('Order of menubar items has been updated successfully.');
+  $template->assign(
+    array(
+      'save_success' => l10n('Order of menubar items has been updated successfully.'),
+    )
+  );
+
 }
 
 make_consecutive( $mb_conf );
@@ -149,6 +156,9 @@ foreach ($mb_conf as $id => $pos )
 
 $action = get_root_url().'admin.php?page=menubar';
 $template->assign(array('F_ACTION'=>$action));
+
+$template->assign('isWebmaster', (is_webmaster()) ? 1 : 0);
+$template->assign('ADMIN_PAGE_TITLE', l10n('Menu Management'));
 
 $template->set_filename( 'menubar_admin_content', 'menubar.tpl' );
 $template->assign_var_from_handle( 'ADMIN_CONTENT', 'menubar_admin_content');

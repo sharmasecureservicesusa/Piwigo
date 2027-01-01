@@ -11,6 +11,11 @@ if( !defined("PHPWG_ROOT_PATH") )
   die ("Hacking attempt!");
 }
 
+if (!is_webmaster())
+{
+  return;
+}
+
 function get_watermark_filename($list, $candidate, $step = 0)
 {
   global $change_name;
@@ -32,7 +37,8 @@ $pwatermark = $_POST['w'];
 // step 0 - manage upload if any
 if (isset($_FILES['watermarkImage']) and !empty($_FILES['watermarkImage']['tmp_name']))
 {
-  list($width, $height, $type) = getimagesize($_FILES['watermarkImage']['tmp_name']);
+  $image_size = getimagesize($_FILES['watermarkImage']['tmp_name']);
+  $type = (false === $image_size) ? null : $image_size[2];
   if (IMAGETYPE_PNG != $type)
   {
     $errors['watermarkImage'] = sprintf(
@@ -189,8 +195,14 @@ if (count($errors) == 0)
   {
     clear_derivative_cache($changed_types);
   }
+  
+  $template->assign(
+    array(
+      'save_success' => l10n('Your configuration settings are saved'),
+    )
+  );
 
-  $page['infos'][] = l10n('Your configuration settings are saved');
+  pwg_activity('system', ACTIVITY_SYSTEM_CORE, 'config', array('config_section'=>'watermark'));
 }
 else
 {

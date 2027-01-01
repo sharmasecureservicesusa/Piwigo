@@ -35,7 +35,12 @@ function get_extension( $filename )
   return substr( strrchr( $filename, '.' ), 1, strlen ( $filename ) );
 }
 
-function mkgetdir($dir)
+// include/functions.inc.php is not loaded here: only define the flags that the
+// Logger class needs to create the log directory
+define('MKGETDIR_DEFAULT', 0);
+define('MKGETDIR_PROTECT_HTACCESS', 8);
+
+function mkgetdir($dir, $flags=MKGETDIR_DEFAULT)
 {
   if ( !is_dir($dir) )
   {
@@ -50,6 +55,12 @@ function mkgetdir($dir)
     if ($mkd==false && !is_dir($dir) /* retest existence because of potential concurrent i.php with slow file systems*/)
     {
       return false;
+    }
+
+    if ($flags & MKGETDIR_PROTECT_HTACCESS)
+    {
+      $file = $dir.'/.htaccess';
+      file_exists($file) or @file_put_contents( $file, 'deny from all' );
     }
 
     $file = $dir.'/index.htm';
@@ -179,9 +190,18 @@ function parse_request()
 
   $req = ltrim($req, '/');
 
+  // no path traversal: the derivative path and the source path are both built
+  // from the request. Dot-only segments ("..", and "..." that Windows may
+  // normalize) and backslashes (a separator on Windows) are rejected.
+  if (false !== strpos($req, '\\'))
+  {
+    ierror('Invalid chars in request', 400);
+  }
+
   foreach (preg_split('#/+#', $req) as $token)
   {
     preg_match($conf['sync_chars_regex'], $token) or ierror('Invalid chars in request', 400);
+    preg_match('/^\.+$/', $token) and ierror('Invalid path in request', 400);
   }
 
   $page['derivative_path'] = PHPWG_ROOT_PATH.PWG_DERIVATIVE_DIR.$req;
@@ -234,7 +254,7 @@ function parse_request()
     {
       ierror('Invalid crop', 400);
     }
-    $greatest = ImageStdParams::get_by_type(IMG_XXLARGE);
+    $greatest = ImageStdParams::get_by_type(IMG_4XLARGE);
 
     $key = array();
     $params->add_url_tokens($key);
@@ -349,7 +369,6 @@ function send_derivative($expires)
   {
     header('Expires: '.gmdate('D, d M Y H:i:s', $expires).' GMT');
   }
-  header('Content-length: '.$fstat['size']);
   header('Connection: close');
 
   $ctype="application/octet-stream";
@@ -358,11 +377,26 @@ function send_derivative($expires)
     case ".jpe": case ".jpeg": case ".jpg": $ctype="image/jpeg"; break;
     case ".png": $ctype="image/png"; break;
     case ".gif": $ctype="image/gif"; break;
+    case ".webp": $ctype="image/webp"; break;
   }
   header("Content-Type: $ctype");
 
   fpassthru($fp);
   fclose($fp);
+}
+
+function safe_unserialize($value)
+{
+  if ('' === $value)
+  {
+    // same result as unserialize, without the warning raised by PHP 8.6
+    return false;
+  }
+  if (is_string($value))
+  {
+    return unserialize($value);
+  }
+  return $value;
 }
 
 $page=array();
@@ -388,7 +422,17 @@ catch (Exception $e)
 }
 pwg_db_check_charset();
 
-list($conf['derivatives']) = pwg_db_fetch_row(pwg_query('SELECT value FROM '.$prefixeTable.'config WHERE param=\'derivatives\''));
+$query = '
+SELECT param, value
+  FROM '.$prefixeTable.'config
+  WHERE param IN (\'derivatives\', \'disabled_derivatives\')
+;';
+
+$result = pwg_query($query);
+while ($row = pwg_db_fetch_assoc($result))
+{
+  $conf[ $row['param'] ] = $row['value'];
+}
 ImageStdParams::load_from_db();
 
 
@@ -439,9 +483,11 @@ if (!$need_generate)
 
 include_once(PHPWG_ROOT_PATH . 'admin/include/image.class.php');
 $page['coi'] = null;
+// only pictures in Piwigo themes and plugins directories are not registered
+// in the images table
 if (strpos($page['src_location'], '/pwg_representative/')===false
-    && strpos($page['src_location'], 'themes/')===false
-    && strpos($page['src_location'], 'plugins/')===false)
+    && 0 !== strpos($page['src_location'], './themes/')
+    && 0 !== strpos($page['src_location'], './plugins/'))
 {
   try
   {
@@ -598,7 +644,14 @@ if ($d_size[0]*$d_size[1] < $conf['derivatives_strip_metadata_threshold'])
   $image->strip();
 }
 
-$image->set_compression_quality( ImageStdParams::$quality );
+$compression_quality = ImageStdParams::$quality;
+
+// for big sizing never go beyond 75 quality
+if (in_array($page['derivative_type'], [IMG_4XLARGE, IMG_3XLARGE]))
+{
+  $compression_quality = min(ImageStdParams::$quality, 75);
+}
+
 $image->write( $page['derivative_path'] );
 $image->destroy();
 @chmod($page['derivative_path'], 0644);
@@ -618,5 +671,6 @@ if ($logger->severity() >= Logger::DEBUG)
     'd_size' => $d_size[0] . ' ' . $d_size[1] . ' ' . ($d_size[0]*$d_size[1]),
     'mem_usage' => function_exists('memory_get_peak_usage') ? round( memory_get_peak_usage()/(1024*1024), 1) : '',
     'timing' => $timing,
+    'quality' => $compression_quality,
     ));
 }

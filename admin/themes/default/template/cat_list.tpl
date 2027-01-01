@@ -57,7 +57,7 @@ jQuery(document).ready(function(){
       <a href="{$category.U_EDIT}" class="actionEdit" {*title="{'Edit'|@translate}"*}><span class="icon-pencil tiptip" title="{'Edit'|@translate}"></span><span class="iconLegend">{'Edit'|@translate}</span></a>
       <a href="{$category.U_CHILDREN}" class="actionTitle" {*title="{'sub-albums'|@translate}"*}><span class="icon-sitemap tiptip" title="{'sub-albums'|@translate}"></span><span class="iconLegend">{'sub-albums'|@translate}</span></a>
       <a href="{$category.U_MOVE}" class="actionMove"><span class="icon-move tiptip" title="{'Move'|@translate}"></span><span class="iconLegend">{'Move'|@translate}</span></a>
-      {if cat_admin_access($category.ID)}
+      {if $CAT_ADMIN_ACCESS}
       <a href="{$category.U_JUMPTO}" class="actionGalery" {*title="{'Visit Gallery'|@translate}"*}><span class="icon-eye tiptip" title="{'Visit Gallery'|@translate}"></span><span class="iconLegend">{'Visit Gallery'|@translate}</span></a>
       {else}
       <span href="{$category.U_JUMPTO}" class="actionGalery" {*title="{'This album is private'|@translate}"*}><span class="icon-eye tiptip" title="{'This album is private'|@translate}"></span><span class="iconLegend">{'Visit Gallery'|@translate}</span></span>
@@ -142,6 +142,10 @@ jQuery(document).ready(function(){
  *  Tiles display
  */
 
+.tile_add.addAlbum form input::placeholder {
+  color: transparent !important;
+}
+
 .albumTop {
   display: flex;
   flex-direction: row;
@@ -163,12 +167,6 @@ jQuery(document).ready(function(){
   width: 27px;
   padding: 10px;
   border-radius: 30px;
-}
-
-.albumIconLineHover {
-  background: #f98100! important;
-  color: #ffd7ad;
-  transition: 0.5s ease;
 }
 
 .albumInfos {
@@ -211,7 +209,6 @@ jQuery(document).ready(function(){
 
 .addAlbum form input {
   border: none;
-  box-shadow: 0px 2px 3px #00000024;
   border-radius: 5px;
 
   margin: 0px 10px;

@@ -39,14 +39,79 @@
 // $conf['order_by_inside_category_custom'] = $conf['order_by_custom'];
 
 // picture_ext : file extensions for picture file, must be a subset of
-// file_ext
-$conf['picture_ext'] = array('jpg','jpeg','png','gif');
+// file_ext.
+//
+// Specific note for SVG support: do not add 'svg' in picture_ext, have it only
+// in file_ext
+$conf['picture_ext'] = array('jpg','jpeg','png','gif','webp');
 
 // file_ext : file extensions (case sensitive) authorized
+//
+// * if you enable "eps" file extension, make sure you have this file type
+//   authorized in your ImageMagick policy
+// * do not forget to set $conf['upload_form_all_types'] = true; if you want
+//   to permit upload of file_ext files
 $conf['file_ext'] = array_merge(
   $conf['picture_ext'],
-  array('tiff', 'tif', 'mpg','zip','avi','mp3','ogg','pdf')
+  array('tiff', 'tif', 'mpg','zip','avi','mp3','ogg','pdf','svg', 'heic')
   );
+
+// mime_types_for_ext : list of valid/expected MIME types for each file extension.
+// 
+// Every permitted file extension authorized for upload should be listed.
+// Otherwise Piwigo won't be able to check.
+$conf['mime_types_for_ext'] = array(
+  '3gp'   => ['video/3gpp', 'audio/3gpp'],
+  'ai'    => ['application/postscript'],
+  'avi'   => ['video/x-msvideo'],
+  'avif'  => ['image/avif'],
+  'bmp'   => ['image/bmp'],
+  'cr2'   => ['image/x-canon-cr2'],
+  'dng'   => ['image/x-adobe-dng'],
+  'doc'   => ['application/msword'],
+  'docx'  => ['application/vnd.openxmlformats-officedocument.wordprocessingml.document'],
+  'eps'   => ['application/postscript'],
+  'flv'   => ['video/x-flv'],
+  'gif'   => ['image/gif'],
+  'gp3'   => ['video/3gpp'],
+  'gp4'   => ['video/3gpp'],
+  'gpx'   => ['application/gpx+xml'],
+  'heic'  => ['image/heic', 'image/heif'],
+  'ico'   => ['image/x-icon'],
+  'indd'  => ['application/x-indesign'],
+  'jpeg'  => ['image/jpeg'],
+  'jpg'   => ['image/jpeg'],
+  'm4a'   => ['audio/mp4', 'audio/x-m4a'],
+  'm4v'   => ['video/x-m4v', 'video/mp4'],
+  'mkv'   => ['video/x-matroska'],
+  'mov'   => ['video/quicktime'],
+  'mp3'   => ['audio/mpeg'],
+  'mp4'   => ['video/mp4'],
+  'mpeg'  => ['video/mpeg'],
+  'mpg'   => ['video/mpeg'],
+  'nef'   => ['image/x-nikon-nef'],
+  'odt'   => ['application/vnd.oasis.opendocument.text'],
+  'ogg'   => ['audio/ogg', 'video/ogg', 'application/ogg'],
+  'ogv'   => ['video/ogg'],
+  'pdf'   => ['application/pdf'],
+  'png'   => ['image/png'],
+  'ppt'   => ['application/vnd.ms-powerpoint'],
+  'pptx'  => ['application/vnd.openxmlformats-officedocument.presentationml.presentation'],
+  'psd'   => ['image/vnd.adobe.photoshop'],
+  'rar'   => ['application/x-rar-compressed', 'application/vnd.rar'],
+  'strm'  => ['text/plain', 'application/x-ms-wmp'],
+  'svg'   => ['image/svg', 'image/svg+xml'],
+  'tif'   => ['image/tiff'],
+  'tiff'  => ['image/tiff'],
+  'txt'   => ['text/plain'],
+  'wav'   => ['audio/wav', 'audio/x-wav'],
+  'webm'  => ['video/webm'],
+  'webp'  => ['image/webp'],
+  'wmv'   => ['video/x-ms-wmv'],
+  'xls'   => ['application/vnd.ms-excel'],
+  'xlsx'  => ['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'],
+  'zip'   => ['application/zip'],
+);
 
 // enable_formats: should Piwigo search for multiple formats?
 $conf['enable_formats'] = false;
@@ -97,6 +162,9 @@ $conf['newcat_default_status'] = 'public';
 
 // newcat_default_position : at creation, should the album appear at the first or last position ?
 $conf['newcat_default_position'] = 'first';
+
+// above which number of albums should Piwigo use the lighter album manager
+$conf['light_album_manager_threshold'] = 10000;
 
 // level_separator : character string used for separating a category level
 // to the sub level. Suggestions : ' / ', ' &raquo; ', ' &rarr; ', ' - ',
@@ -267,12 +335,32 @@ $conf['update_notify_check_period'] = 24*60*60;
 // we send it again? 0 to disable.
 $conf['update_notify_reminder_period'] = 7*24*60*60;
 
+// once a week, Piwigo *anonymously* sends technical data and general
+// statistics, such as number of photos or list of plugins used. It helps
+// piwigo.org to know better how Piwigo is used. This way developers can
+// focus on features that matter most.
+$conf['send_piwigo_infos'] = true;
+
 // should the album description be displayed on all pages (value=true) or
 // only the first page (value=false)
 $conf['album_description_on_all_pages'] = false;
 
 // Number of years displayed in the history compare mode (for the years chart)
 $conf['stat_compare_year_displayed'] = 5;
+
+// Limit for linked albums search
+$conf['linked_album_search_limit'] = 100;
+
+// how often should we check for missing photos in the filesystem. Only in the
+// administration. Consider the fs_quick_check is always performed on
+// dashboard and maintenance pages. This setting is only for any other
+// administration page.
+// 0 to disable.
+$conf['fs_quick_check_period'] = 24*60*60;
+
+// This corresponds to the treshold where we no longer display the web browsers
+// PDF viewer. In MB (megabytes).
+$conf['pdf_viewer_filesize_threshold'] = 5;
 
 // +-----------------------------------------------------------------------+
 // |                                 email                                 |
@@ -430,6 +518,34 @@ $conf['session_use_ip_address'] = true;
 $conf['session_gc_probability'] = 1;
 
 // +-----------------------------------------------------------------------+
+// |                               api key                                 |
+// +-----------------------------------------------------------------------+
+
+// api_key_duration: available duration options (in days) for API key creation.
+// Array of predefined durations that will be displayed in the select dropdown
+// when creating a new API key. Use 'custom' to allow users to set a specific
+// expiration date with a date picker input.
+$conf['api_key_duration'] = ['30', '90', '180', '365', 'custom'];
+
+// The following API methods are prohibited when making requests with an API key.
+// These restrictions are in place for security reasons and to prevent unauthorized
+// access to sensitive operations that require higher-level authentication.
+$conf['api_key_forbidden_methods'] = array(
+  // users
+  'pwg.users.generatePasswordLink',
+  'pwg.users.getAuthKey',
+  'pwg.users.setMainUser',
+  'pwg.users.setInfo',
+  // plugins
+  'pwg.plugins.performAction',
+  // themes
+  'pwg.themes.performAction',
+  // extensions
+  'pwg.extensions.ignoreUpdate',
+  'pwg.extensions.update',
+);
+
+// +-----------------------------------------------------------------------+
 // |                            debug/performance                          |
 // +-----------------------------------------------------------------------+
 
@@ -463,6 +579,15 @@ $conf['debug_mail'] = false;
 // die_on_sql_error: if an SQL query fails, should everything stop?
 $conf['die_on_sql_error'] = true;
 
+// db_dedicated_to_piwigo: is the database used only by Piwigo (core,
+// plugins, themes)? Without table prefix ($prefixeTable), Piwigo cannot
+// tell its plugin tables from the tables of another application in the
+// same database. When true, database-wide changes (conversion of every
+// table to InnoDB/utf8mb4 in Piwigo 17, default charset of the database)
+// apply to all tables. When false, only core tables and tables with the
+// Piwigo prefix are changed.
+$conf['db_dedicated_to_piwigo'] = false;
+
 // if true, some language strings are replaced during template compilation
 // (instead of template output). this results in better performance. however
 // any change in the language file will not be propagated until you purge
@@ -486,6 +611,13 @@ $conf['template_combine_files'] = true;
 // for possible values)
 // gives an empty value '' to deactivate
 $conf['show_php_errors'] = E_ALL;
+
+// This sets the display_errors php option to true, so php errors and warning
+// messages are shown in the browser. If this is false, the error messages are 
+// available in the php log of the server if show_php_errors has any set.
+// If the below is turned off in local config and errors are still shown on 
+// frontend, check for display_errors setting server's php config
+$conf['show_php_errors_on_frontend'] = true;
 
 
 // +-----------------------------------------------------------------------+
@@ -552,17 +684,38 @@ $conf['guest_id'] = 2;
 // default_user_id : id of user used for default value
 $conf['default_user_id'] = $conf['guest_id'];
 
+// registration_max_per_hour : maximum number of accounts created with the
+// registration form during the last hour, for the whole gallery. 0 means no
+// limit. Users added by an administrator are not taken into account.
+$conf['registration_max_per_hour'] = 20;
+
+// registration_max_per_hour_per_ip : same as registration_max_per_hour, for a
+// single IP address. If Piwigo is behind a reverse proxy which does not
+// forward the IP address of the visitor, all visitors share this limit: set it
+// to 0 in this case. 0 means no limit.
+$conf['registration_max_per_hour_per_ip'] = 5;
+
 // Registering process and guest/generic members get language from the browser
 // if language isn't available PHPWG_DEFAULT_LANGUAGE is used as previously
 $conf['browser_language'] = true;
-
-// webmaster_id : webmaster'id.
-$conf['webmaster_id'] = 1;
 
 // does the guest have access ?
 // (not a security feature, set your categories "private" too)
 // If false it'll be redirected from index.php to identification.php
 $conf['guest_access'] = true;
+
+// password_reset_duration : defines the validity duration (in seconds) of a 
+// password reset link. Default value is one hour (3600 seconds).
+$conf['password_reset_duration'] = 60*60;
+
+// password_activation_duration : defines the validity duration (in seconds) 
+// of an password activation link. Default value is 72 hours (259200 seconds).
+$conf['password_activation_duration'] = 3*24*60*60;
+
+// password_reset_code_duration: defines the validity duration (in seconds)
+// for the verification code sent before genrating the reset link.
+// Default value is 5 minutes (max = 15 minutes)
+$conf['password_reset_code_duration'] = 5 * 60;
 
 // +-----------------------------------------------------------------------+
 // |                               history                                 |
@@ -595,7 +748,7 @@ $conf['gallery_url'] = null;
 // (depends on the server AcceptPathInfo directive configuration)
 $conf['question_mark_in_urls'] = true;
 
-// php_extension_in_urls : if true, the urls generated for picture and
+// php_extension_in_urls : if false, the urls generated for picture and
 // category will not contain the .php extension. This will work only if
 // .htaccess defines Options +MultiViews parameter or url rewriting rules
 // are active.
@@ -617,6 +770,12 @@ $conf['picture_url_style'] = 'id';
 // Note that if you choose 'tag' and the url (ascii) representation of your
 // tags is not unique, all tags with the same url representation will be shown
 $conf['tag_url_style'] = 'id-tag';
+
+// force an explicit port in the url (like ":80" or ":443")
+// * 'none' : do not add any port, whatever protocol is detected
+// * 'auto' : tries to smartly add a port based on $_SERVER variables
+// * 123 : adds ":123" next to url host
+$conf['url_port'] = 'none';
 
 // +-----------------------------------------------------------------------+
 // |                                 tags                                  |
@@ -653,6 +812,13 @@ $conf['tags_default_display_mode'] = 'cloud';
 
 // tag_letters_column_number: how many columns to display tags by letter
 $conf['tag_letters_column_number'] = 4;
+
+// people_per_page: number of people displayed per page in the gallery
+$conf['people_per_page'] = 60;
+
+// related_people_items_number: number of related people to show on the
+// page of a person. Only the most represented people will be shown
+$conf['related_people_items_number'] = 20;
 
 // +-----------------------------------------------------------------------+
 // | Related albums                                                        |
@@ -720,6 +886,9 @@ $conf['ws_max_users_per_page'] = 1000;
 // Display a link to subscribe to Piwigo Announcements Newsletter
 $conf['show_newsletter_subscription'] = true;
 
+// Fetch and show latest news from piwigo.org
+$conf['show_piwigo_latest_news'] = true;
+
 // Check for available updates on Piwigo or extensions, performed each time
 // the dashboard is displayed
 $conf['dashboard_check_for_updates'] = true;
@@ -727,12 +896,25 @@ $conf['dashboard_check_for_updates'] = true;
 // Number Weeks displayed on activity chart on the dashboard
 $conf['dashboard_activity_nb_weeks'] = 4;
 
+// On the Admin>Users>Activity page, should we display the connection/disconnections?
+// 'all' = do not filter, display all
+// 'admins_only' = only display connections of admin users
+// 'none' = don't even display connections of admin users
+$conf['activity_display_connections'] = 'all';
+
 // On album mover page, number of seconds before auto openning album when
 // dragging an album. In milliseconds. 3 seconds by default.
 $conf['album_move_delay_before_auto_opening'] = 3*1000;
 
-// This variable is used to show or hide the template tab in the side menu
+// This variable is used to show or hide the template tab in the side menu.
+// When false, the page itself (admin.php?page=extend_for_templates) is also
+// disabled. Template extensions already configured are still applied.
 $conf['show_template_in_side_menu'] = false;
+
+// Add last calculated cache size to Dashboard Storage chart if true.
+// To recalculate use Tools -> Maintenance, Refresh.
+// To disable, set to false.
+$conf['add_cache_to_storage_chart'] = true;
 
 // +-----------------------------------------------------------------------+
 // | Filter                                                                |
@@ -813,7 +995,46 @@ $conf['themes_dir'] = PHPWG_ROOT_PATH.'themes';
 // enable the synchronization method for adding photos
 $conf['enable_synchronization'] = true;
 
-// permitted characters for files/directories during synchronization
+// enable the update of Piwigo core from administration pages
+$conf['enable_core_update'] = true;
+
+// enable install/update of plugins/themes/languages from administration pages
+$conf['enable_extensions_install'] = true;
+
+// Permitted characters for files/directories during synchronization.
+// Do not add the ' U+0027 single quote apostrophe character, it WILL make some
+// SQL queries fail. URI reserved characters (see
+// https://tools.ietf.org/html/rfc3986#section-2.2 ) MAY make things fail, this
+// is known for example for the & character leading to a query parameter
+// separator if the resulting URI path is not urlencoded. Adding accented
+// characters or characters of Unicode letter or digit classes in the basic
+// plane *usually* are fine iff the file system's names *and* the config file
+// content are both UTF-8 encoded, as is the MySQL database table, and the file
+// system does not use decomposed Unicode characters for accented characters.
+//
+// Possible expressions could be:
+// * Just add the space character:
+//   $conf['sync_chars_regex'] = '/^[a-zA-Z0-9-_. ]+$/';
+// * Add space character and German umlauts and sharp s (sz) (note this is
+//   UTF-8 encoded, if you see "odd" sequences then the encoding in your viewer
+//   or editor is wrong, and maybe your file system is as well), and
+//   parentheses and brackets; also note the trailing 'u' regex option to have
+//   PHP interpret the expression as UTF-8 string instead of ASCII:
+//   $conf['sync_chars_regex'] = '/^[a-zA-Z0-9-_. äÄöÖüÜßẞ()\[\]]+$/u';
+// * Allow all Unicode letter and numeric and whitespace characters (largely
+//   encoding independent but still might have quirks with file system's file
+//   name encoding) and parentheses and brackets; again with the 'u' regex
+//   option to let PHP match Unicode characters and properties:
+//   $conf['sync_chars_regex'] = '/^[-_.\p{L}\p{N}\p{Z}()\[\]]+$/u';
+// You may try your expression at https://regex101.com/ choosing the
+// PCRE2 (PHP >=7.3) flavor.
+// See also:
+// https://www.regular-expressions.info/unicode.html
+// https://www.regular-expressions.info/php.html#preg
+// https://www.php.net/manual/en/pcre.pattern.php
+//
+// The default expression is restrictive but safe and sane ASCII only
+// alphanumeric and hyphen-minus and underscore and dot.
 $conf['sync_chars_regex'] = '/^[a-zA-Z0-9-_.]+$/';
 
 // folders name excluded during synchronization
@@ -843,6 +1064,10 @@ $conf['derivative_default_size'] = 'medium';
 // EXIF/IPTC... from derivative?
 $conf['derivatives_strip_metadata_threshold'] = 256000;
 
+// For animated webP files, to avoid heavy derivatives, set a specific quality,
+// different from derivatives.resize_quality
+$conf['animated_webp_compression_quality'] = 70;
+
 //Maximum Ajax requests at once, for thumbnails on-the-fly generation
 $conf['max_requests']=3;
 
@@ -866,8 +1091,16 @@ $conf['tiff_representative_ext'] = 'png';
 $conf['upload_form_all_types'] = false;
 
 // Size of chunks, in kilobytes. Fast connections will have better
-// performances with high values, such as 5000.
-$conf['upload_form_chunk_size'] = 500;
+// performances with high values, such as 5000. Each chunk is one HTTP
+// request, so it must fit within every limit on the way: nginx
+// client_max_body_size (1m by default), PHP upload_max_filesize (2M by
+// default) and post_max_size (8M by default). Each request reads the upload
+// buffer directory: bigger chunks mean much less work for the server on large
+// files, so raise this value if your web server allows it.
+$conf['upload_form_chunk_size'] = 900;
+
+// Maximum size for a file in the upload form, in megabytes.
+$conf['upload_form_max_file_size'] = 1000;
 
 // If we try to generate a pwg_representative for a video we use ffmpeg. If
 // "ffmpeg" is not visible by the web user, you can define the full path of
@@ -885,11 +1118,43 @@ $conf['batch_manager_images_per_page_unit'] = 5;
 // how many missing md5sum should Piwigo compute at once.
 $conf['checksum_compute_blocksize'] = 50;
 
+// +-----------------------------------------------------------------------+
+// | Search                                                                |
+// +-----------------------------------------------------------------------+
+
 // quicksearch engine: include all photos from sub-albums of any matching
 // album. For example, if search is "bear", then we display photos from
 // "bear/grizzly". When value changed, delete database cache files in
 // _data/cache directory
 $conf['quick_search_include_sub_albums'] = false;
+
+// guest_searches_max: each search creates a row in the search table. For
+// guests, only the most recently used searches are kept, others are deleted
+// (their URL no longer works).
+$conf['guest_searches_max'] = 10000;
+
+// default configuration for search filters. It will then be configurable
+// with the configuration page. Having this setting in this file avoids to
+// duplicate it in several files
+$conf['default_filters_views'] = array(
+  'words'          => ['access'=>'everybody', 'default'=>true],
+  'tags'           => ['access'=>'everybody', 'default'=>false],
+  'post_date'      => ['access'=>'everybody', 'default'=>false],
+  'creation_date'  => ['access'=>'everybody', 'default'=>true],
+  'album'          => ['access'=>'everybody', 'default'=>true],
+  'author'         => ['access'=>'everybody', 'default'=>false],
+  'added_by'       => ['access'=>'everybody', 'default'=>false],
+  'file_type'      => ['access'=>'everybody', 'default'=>false],
+  'ratio'          => ['access'=>'everybody', 'default'=>false],
+  'rating'         => ['access'=>'everybody', 'default'=>false],
+  'file_size'      => ['access'=>'everybody', 'default'=>false],
+  'height'         => ['access'=>'everybody', 'default'=>false],
+  'width'          => ['access'=>'everybody', 'default'=>false],
+  'expert'         => ['access'=>'everybody', 'default'=>false],
+  'people'         => ['access'=>'everybody', 'default'=>false],
+
+  'last_filters_conf' => true,
+);
 
 // +-----------------------------------------------------------------------+
 // |                                 log                                   |

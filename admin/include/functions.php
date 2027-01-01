@@ -166,6 +166,7 @@ function delete_element_files($ids)
   }
 
   $new_ids = array();
+  $deleted_rows = array();
   $formats_of = array();
 
   $query = '
@@ -234,7 +235,7 @@ SELECT
 
     if ($ok)
     {
-      delete_element_derivatives($row);
+      $deleted_rows[] = $row;
       $new_ids[] = $row['id'];
     }
     else
@@ -242,6 +243,9 @@ SELECT
       break;
     }
   }
+
+  delete_derivatives_of_elements($deleted_rows);
+
   return $new_ids;
 }
 
@@ -263,6 +267,28 @@ function delete_elements($ids, $physical_deletion=false)
   {
     return 0;
   }
+
+  // Files are removed before the database rows. With many photos, PHP may be
+  // interrupted (timeout) in between, leaving photos without files. Working by
+  // blocks limits the inconsistency to the block being processed.
+  $block_size = 100;
+  if ($physical_deletion and count($ids) > $block_size)
+  {
+    $nb_deleted = 0;
+    foreach (array_chunk($ids, $block_size) as $block_ids)
+    {
+      $nb_deleted_in_block = delete_elements($block_ids, true);
+      $nb_deleted += $nb_deleted_in_block;
+
+      if ($nb_deleted_in_block < count($block_ids))
+      {
+        // a file could not be removed, no need to go further
+        break;
+      }
+    }
+    return $nb_deleted;
+  }
+
   trigger_notify('begin_delete_elements', $ids);
 
   if ($physical_deletion)
@@ -303,6 +329,26 @@ DELETE FROM '.IMAGE_TAG_TABLE.'
   WHERE image_id IN ('. $ids_str .')
 ;';
   pwg_query($query);
+
+  // destruction of the links between images and people, covers included,
+  // the people who lose their cover get another identified photo
+  $query = '
+SELECT
+    id,
+    person_id
+  FROM '.IMAGE_PERSON_TABLE.'
+  WHERE image_id IN ('. $ids_str .')
+;';
+  $image_people = query2array($query);
+  unset_people_cover(array_column($image_people, 'id'));
+
+  $query = '
+DELETE FROM '.IMAGE_PERSON_TABLE.'
+  WHERE image_id IN ('. $ids_str .')
+;';
+  pwg_query($query);
+
+  refresh_people_cover(array_unique(array_column($image_people, 'person_id')));
 
   // destruction of the favorites associated with the picture
   $query = '
@@ -645,7 +691,8 @@ function save_categories_order($categories)
     if (is_array($category))
     {
       $id = $category['id'];
-      $id_uppercat = $category['id_uppercat'];
+      // root albums have a NULL id_uppercat, not usable as an array key since PHP 8.5
+      $id_uppercat = $category['id_uppercat'] ?? '';
 
       if (!isset($current_rank_for_id_uppercat[$id_uppercat]))
       {
@@ -1914,7 +1961,8 @@ function fill_lounge($images, $categories)
     mass_inserts(
       LOUNGE_TABLE,
       array_keys($inserts[0]),
-      $inserts
+      $inserts,
+      array('ignore'=>true)
     );
   }
 }
@@ -1928,7 +1976,7 @@ function fill_lounge($images, $categories)
  */
 function empty_lounge($invalidate_user_cache=true)
 {
-  global $logger;
+  global $logger, $conf;
 
   if (isset($conf['empty_lounge_running']))
   {
@@ -1941,7 +1989,7 @@ function empty_lounge($invalidate_user_cache=true)
   }
 
   $exec_id = generate_key(4);
-  $logger->debug(__FUNCTION__.', exec='.$exec_id.', begins');
+  $logger->debug(__FUNCTION__.(isset($_REQUEST['method']) ? ' (API:'.$_REQUEST['method'].')' : '').', exec='.$exec_id.', begins');
 
   // if lounge is already being emptied, skip
   $query = '
@@ -1961,7 +2009,6 @@ INSERT IGNORE
     return;
   }
   $logger->debug(__FUNCTION__.', exec='.$exec_id.' wins the race and gets the token!');
-  sleep(5);
 
   $max_image_id = 0;
 
@@ -2008,7 +2055,10 @@ DELETE
   conf_delete_param('empty_lounge_running');
 
   $logger->debug(__FUNCTION__.', exec='.$exec_id.', ends');
-  return count($rows);
+
+  trigger_notify('empty_lounge', $rows);
+
+  return $rows;
 }
 
 /**
@@ -2101,6 +2151,43 @@ SELECT
 }
 
 /**
+ * Dissociate a list of images from a category.
+ *
+ * @param int[] $images
+ * @param int $categories
+ */
+function dissociate_images_from_category($images, $category)
+{
+  // physical links must not be broken, so we must first retrieve image_id
+  // which create virtual links with the category to "dissociate from".
+  $query = '
+SELECT id
+  FROM '.IMAGE_CATEGORY_TABLE.'
+    INNER JOIN '.IMAGES_TABLE.' ON image_id = id
+  WHERE category_id ='.$category.'
+    AND id IN ('.implode(',', $images).')
+    AND (
+      category_id != storage_category_id
+      OR storage_category_id IS NULL
+    )
+;';
+  $dissociables = array_from_query($query, 'id');
+
+  if (!empty($dissociables))
+  {
+    $query = '
+DELETE
+  FROM '.IMAGE_CATEGORY_TABLE.'
+  WHERE category_id = '.$category.'
+    AND image_id IN ('.implode(',', $dissociables).')
+';
+    pwg_query($query);
+  }
+
+  return count($dissociables);
+}
+
+/**
  * Dissociate images from all old categories except their storage category and
  * associate to new categories.
  * This function will preserve ranks.
@@ -2188,6 +2275,13 @@ function pwg_URL()
  */
 function invalidate_user_cache($full = true)
 {
+  global $persistent_cache, $logger;
+
+  if (isset($logger) and gettype($logger) == 'object' and get_class($logger) == 'Logger')
+  {
+    $logger->info(__FUNCTION__.' called');
+  }
+
   if ($full)
   {
     $query = '
@@ -2204,6 +2298,8 @@ UPDATE '.USER_CACHE_TABLE.'
   SET need_update = \'true\';';
     pwg_query($query);
   }
+  $persistent_cache->purge(true);
+  conf_delete_param('count_orphans');
   trigger_notify('invalidate_user_cache', $full);
 }
 
@@ -2230,43 +2326,40 @@ UPDATE '.USER_CACHE_TABLE.'
  */
 function create_table_add_character_set($query)
 {
-  defined('DB_CHARSET') or fatal_error('create_table_add_character_set DB_CHARSET undefined');
-  if ('DB_CHARSET'!='')
+  // DB_CHARSET 'utf8' from old database.inc.php is read as utf8mb4, and the
+  // collation is aligned on core tables
+  $charset_collate = " DEFAULT CHARACTER SET ".pwg_db_get_charset();
+  $collation = pwg_db_get_collation();
+  if (!empty($collation))
   {
-    if ( version_compare(pwg_get_db_version(), '4.1.0', '<') )
+    $charset_collate .= " COLLATE ".$collation;
+  }
+
+  if ( is_array($query) )
+  {
+    foreach( $query as $id=>$q)
     {
-      return $query;
-    }
-    $charset_collate = " DEFAULT CHARACTER SET ".DB_CHARSET;
-    if (DB_COLLATE!='')
-    {
-      $charset_collate .= " COLLATE ".DB_COLLATE;
-    }
-    if ( is_array($query) )
-    {
-      foreach( $query as $id=>$q)
+      $q=trim($q);
+      $q=trim($q, ';');
+      if (preg_match('/^CREATE\s+TABLE/i',$q))
       {
-        $q=trim($q);
-        $q=trim($q, ';');
-        if (preg_match('/^CREATE\s+TABLE/i',$q))
-        {
-          $q.=$charset_collate;
-        }
-        $q .= ';';
-        $query[$id] = $q;
+        $q.=$charset_collate;
       }
-    }
-    else
-    {
-      $query=trim($query);
-      $query=trim($query, ';');
-      if (preg_match('/^CREATE\s+TABLE/i',$query))
-      {
-        $query.=$charset_collate;
-      }
-      $query .= ';';
+      $q .= ';';
+      $query[$id] = $q;
     }
   }
+  else
+  {
+    $query=trim($query);
+    $query=trim($query, ';');
+    if (preg_match('/^CREATE\s+TABLE/i',$query))
+    {
+      $query.=$charset_collate;
+    }
+    $query .= ';';
+  }
+
   return $query;
 }
 
@@ -2325,6 +2418,9 @@ function get_extents($start='')
  */
 function create_tag($tag_name)
 {
+  // clean the tag, no html/js allowed in tag name
+  $tag_name = strip_tags($tag_name);
+
   // does the tag already exists?
   $query = '
 SELECT id
@@ -2372,7 +2468,7 @@ function cat_admin_access($category_id)
 
   // $filter['visible_categories'] and $filter['visible_images']
   // are not used because it's not necessary (filter <> restriction)
-  if (in_array($category_id, explode(',', $user['forbidden_categories'])))
+  if (in_array($category_id, @explode(',', $user['forbidden_categories'])))
   {
     return false;
   }
@@ -2452,7 +2548,6 @@ function fetchRemote($src, &$dest, $get_data=array(), $post_data=array(), $user_
     $content = @curl_exec($ch);
     $header_length = @curl_getinfo($ch, CURLINFO_HEADER_SIZE);
     $status = @curl_getinfo($ch, CURLINFO_HTTP_CODE);
-    @curl_close($ch);
     if ($content !== false and $status >= 200 and $status < 400)
     {
       if (preg_match('/Location:\s+?(.+)/', substr($content, 0, $header_length), $m))
@@ -2485,6 +2580,14 @@ function fetchRemote($src, &$dest, $get_data=array(), $post_data=array(), $user_
       is_resource($dest) ? @fwrite($dest, $content) : $dest = $content;
       return true;
     }
+  }
+
+  // the fsockopen method below is not encrypted: never use it for an HTTPS URL.
+  // If the previous methods have failed, it may precisely be because of an
+  // invalid certificate.
+  if (0 === stripos($src, 'https://'))
+  {
+    return false;
   }
 
   // Try fsockopen to read remote file
@@ -2531,7 +2634,7 @@ function fetchRemote($src, &$dest, $get_data=array(), $post_data=array(), $user_
         fclose($s);
         return false;
       }
-      $status = (integer) $m[2];
+      $status = (int) $m[2];
       if ($status < 200 || $status >= 400)
       {
         fclose($s);
@@ -2588,6 +2691,17 @@ function delete_groups($group_ids)
   {
     trigger_error('There is no group to delete', E_USER_WARNING);
     return false;
+  }
+
+  if (preg_match('/^group:(\d+)$/', conf_get_param('email_admin_on_new_user', 'undefined'), $matches))
+  {
+    foreach ($group_ids as $group_id)
+    {
+      if ($group_id == $matches[1])
+      {
+        conf_update_param('email_admin_on_new_user', 'all', true);
+      }
+    }
   }
 
   $group_id_string = implode(',', $group_ids);
@@ -2672,6 +2786,17 @@ function get_newsletter_subscribe_base_url($language='en_UK')
 }
 
 /**
+ * Get url on piwigo.org for old newsletters
+ *
+ * @param string $language (unused)
+ * @return string
+ */
+function get_old_newsletters_base_url($language='en_UK')
+{
+  return PHPWG_URL.'/newsletter';
+}
+
+/**
  * Return admin menu id for accordion.
  *
  * @param string $menu_page
@@ -2692,12 +2817,13 @@ function get_active_menu($menu_page)
     case 'photos_add':
     case 'rating':
     case 'tags':
+    case 'people':
     case 'batch_manager':
       return 0;
 
     case 'album':
     case 'cat_list':
-    case 'cat_move':
+    case 'albums':
     case 'cat_options':
     case 'cat_search':
     case 'permalinks':
@@ -2708,6 +2834,7 @@ function get_active_menu($menu_page)
     case 'group_list':
     case 'group_perm':
     case 'notification_by_mail':
+    case 'user_activity':
       return 2;
 
     case 'site_manager':
@@ -2810,7 +2937,7 @@ function get_tag_ids($raw_tags, $allow_create=true)
     elseif ($allow_create)
     {
       // we have to create a new tag
-      $tag_ids[] = tag_id_from_tag_name($raw_tag);
+      $tag_ids[] = tag_id_from_tag_name(strip_tags($raw_tag));
     }
   }
 
@@ -2948,7 +3075,7 @@ function clear_derivative_cache($types='all')
     $type = $types[$i];
     if ($type == IMG_CUSTOM)
     {
-      $type = derivative_to_url($type).'[a-zA-Z0-9]+';
+      $type = derivative_to_url($type).'_[a-zA-Z0-9]+';
     }
     elseif (in_array($type, ImageStdParams::get_all_types()))
     {
@@ -3045,30 +3172,68 @@ function clear_derivative_cache_rec($path, $pattern)
  */
 function delete_element_derivatives($infos, $type='all')
 {
-  $path = $infos['path'];
-  if (!empty($infos['representative_ext']))
+  delete_derivatives_of_elements(array($infos), $type);
+}
+
+/**
+ * Deletes derivatives of several elements. Each derivatives directory is read
+ * only once, whatever the number of elements it contains.
+ *
+ * @param array $elements each element has keys 'path' and 'representative_ext'
+ * @param string $type 'all' or a derivative type, such as IMG_MEDIUM
+ */
+function delete_derivatives_of_elements($elements, $type='all')
+{
+  // list the source filenames, grouped by directory
+  $filenames_in = array();
+
+  foreach ($elements as $element)
   {
-    $path = original_to_representative( $path, $infos['representative_ext']);
-  }
-  if (substr_compare($path, '../', 0, 3)==0)
-  {
-    $path = substr($path, 3);
-  }
-  $dot = strrpos($path, '.');
-  if ($type=='all')
-  {
-    $pattern = '-*';
-  }
-  else
-  {
-    $pattern = '-'.derivative_to_url($type).'*';
-  }
-  $path = substr_replace($path, $pattern, $dot, 0);
-  if ( ($glob=glob(PHPWG_ROOT_PATH.PWG_DERIVATIVE_DIR.$path)) !== false)
-  {
-    foreach( $glob as $file)
+    $path = $element['path'];
+    if (!empty($element['representative_ext']))
     {
-      @unlink($file);
+      $path = original_to_representative($path, $element['representative_ext']);
+    }
+    if (0 === strpos($path, '../'))
+    {
+      $path = substr($path, 3);
+    }
+
+    $filenames_in[ dirname($path) ][ basename($path) ] = true;
+  }
+
+  // "photo-me.jpg" is the medium size of "photo.jpg"
+  $prefix = '-'.('all' == $type ? '' : derivative_to_url($type));
+
+  foreach ($filenames_in as $dir => $filenames)
+  {
+    $derivatives_dir = PHPWG_ROOT_PATH.PWG_DERIVATIVE_DIR.$dir;
+    if (!is_dir($derivatives_dir) or false === ($handle = opendir($derivatives_dir)))
+    {
+      continue;
+    }
+
+    $files_to_delete = array();
+    while (false !== ($file = readdir($handle)))
+    {
+      $dash = strrpos($file, '-');
+      $dot = strrpos($file, '.');
+      if (false === $dash or false === $dot or $dot < $dash)
+      {
+        continue;
+      }
+
+      $source_filename = substr($file, 0, $dash).substr($file, $dot);
+      if (isset($filenames[$source_filename]) and $dash === strpos($file, $prefix, $dash))
+      {
+        $files_to_delete[] = $file;
+      }
+    }
+    closedir($handle);
+
+    foreach ($files_to_delete as $file)
+    {
+      @unlink($derivatives_dir.'/'.$file);
     }
   }
 }
@@ -3228,22 +3393,24 @@ SELECT id
 function add_md5sum($ids)
 {
   $query = '
-SELECT path
+SELECT
+    id,
+    path
   FROM '.IMAGES_TABLE.'
   WHERE id IN ('.implode(', ',$ids).')
 ;';
-  $paths = query2array($query, null, 'path');
-  $imgs_ids_paths = array_combine($ids, $paths);
+  $path_for_id = query2array($query, 'id', 'path');
+
   $updates = array();
-  foreach ($ids as $id)
+
+  foreach ($path_for_id as $id => $path)
   {
-    $file = PHPWG_ROOT_PATH.$imgs_ids_paths[$id];
-    $md5sum = md5_file($file);
     $updates[] = array(
       'id' => $id,
-      'md5sum' => $md5sum,
+      'md5sum' => md5_file(PHPWG_ROOT_PATH.$path),
     );
   }
+
   mass_updates(
     IMAGES_TABLE,
     array(
@@ -3252,7 +3419,35 @@ SELECT path
       ),
     $updates
   );
-  return count($ids);
+
+  return count($path_for_id);
+}
+
+function count_orphans()
+{
+  if (is_null(conf_get_param('count_orphans')))
+  {
+    // we don't care about the list of image_ids, we only care about the number
+    // of orphans, so let's use a faster method than calling count(get_orphans())
+    $query = '
+SELECT
+    COUNT(*)
+  FROM '.IMAGES_TABLE.'
+;';
+    list($image_counter_all) = pwg_db_fetch_row(pwg_query($query));
+
+    $query = '
+SELECT
+    COUNT(DISTINCT(image_id))
+  FROM '.IMAGE_CATEGORY_TABLE.'
+;';
+    list($image_counter_in_categories) = pwg_db_fetch_row(pwg_query($query));
+
+    $counter = $image_counter_all - $image_counter_in_categories;
+    conf_update_param('count_orphans', $counter, true);
+  }
+
+  return conf_get_param('count_orphans');
 }
 
 /**
@@ -3330,7 +3525,7 @@ function update_images_lastmodified($image_ids)
 {
   if (!is_array($image_ids) and is_int($image_ids))
   {
-    $images_ids = array($image_ids);
+    $image_ids = array($image_ids);
   }
   
   if (count($image_ids) == 0)
@@ -3356,6 +3551,7 @@ function number_format_human_readable($numbers)
 {
   $readable = array("",  "k", "M");
   $index = 0;
+  $numbers = empty($numbers) ? 0 : $numbers;
 
   while ($numbers >= 1000)
   {
@@ -3452,4 +3648,438 @@ function get_cache_size_derivatives($path)
     closedir($contents);
   }
   return $msizes;
+}
+
+/**
+ * Displays a header warning if we find missing photos on a random sample.
+ *
+ * @since 13.4.0
+ */
+function fs_quick_check()
+{
+  global $page, $conf;
+
+  if ($conf['fs_quick_check_period'] == 0)
+  {
+    return;
+  }
+
+  if (isset($page[__FUNCTION__.'_already_called']))
+  {
+    return;
+  }
+
+  $page[__FUNCTION__.'_already_called'] = true;
+  conf_update_param('fs_quick_check_last_check', date('c'));
+
+  $query = '
+SELECT
+    id
+  FROM '.IMAGES_TABLE.'
+  WHERE date_available < \'2022-12-08 00:00:00\'
+    AND path LIKE \'./upload/%\'
+  LIMIT 5000
+;';
+  $issue1827_ids = query2array($query, null, 'id');
+  shuffle($issue1827_ids);
+  $issue1827_ids = array_slice($issue1827_ids, 0, 50);
+
+  $query = '
+SELECT
+    id
+  FROM '.IMAGES_TABLE.'
+  LIMIT 5000
+;';
+  $random_image_ids = query2array($query, null, 'id');
+  shuffle($random_image_ids);
+  $random_image_ids = array_slice($random_image_ids, 0, 50);
+
+  $fs_quick_check_ids = array_unique(array_merge($issue1827_ids, $random_image_ids));
+
+  if (count($fs_quick_check_ids) < 1)
+  {
+    return;
+  }
+
+  $query = '
+SELECT
+    id,
+    path
+  FROM '.IMAGES_TABLE.'
+  WHERE id IN ('.implode(',', $fs_quick_check_ids).')
+;';
+  $fsqc_paths = query2array($query, 'id', 'path');
+
+  foreach ($fsqc_paths as $id => $path)
+  {
+    if (!file_exists($path))
+    {
+      global $template;
+
+      $template->assign(
+        'header_msgs',
+        array(
+          l10n('Some photos are missing from your file system. Details provided by plugin Check Uploads'),
+        )
+      );
+
+      return;
+    }
+  }
+
+  // search for duplicate paths
+  $query = '
+SELECT
+    path
+  FROM '.IMAGES_TABLE.'
+  GROUP BY path
+  HAVING COUNT(*) > 1
+;';
+  $duplicate_paths = query2array($query);
+
+  if (count($duplicate_paths) > 0)
+  {
+    global $template;
+
+    $template->assign(
+      'header_msgs',
+      array(
+        l10n('We have found %d duplicate paths. Details provided by plugin Check Uploads', count($duplicate_paths)),
+      )
+    );
+
+    return;
+  }
+}
+
+/**
+ * Displays a page warning if no MIME type is defined for an upload-authorized file extension
+ *
+ * @since 17.0.0
+ */
+function check_authorized_file_extension_mime_types()
+{
+  global $conf, $page;
+
+  if (!is_webmaster())
+  {
+    return;
+  }
+
+  $authorized_file_extensions = $conf['upload_form_all_types'] ? $conf['file_ext'] : $conf['picture_ext'];
+
+  // the upload lowercases the extension before checking the MIME type (see
+  // pwg_check_real_extension) so "MP4" added by a plugin is covered by "mp4"
+  $authorized_file_extensions = array_unique(array_map('strtolower', $authorized_file_extensions));
+
+  foreach ($authorized_file_extensions as $ext)
+  {
+    if (!isset($conf['mime_types_for_ext'][$ext]))
+    {
+      $page['warnings'][] = 'File extension "'.$ext.'" is authorized for upload but there is no $conf[\'mime_types_for_ext\'][\''.$ext.'\'] defined. Fix this.';
+    }
+  }
+}
+
+/**
+ * Return latest news from piwigo.org.
+ *
+ * @since 13
+ */
+function get_piwigo_news()
+{
+  global $lang_info;
+
+  $news = null;
+
+  $cache_path = PHPWG_ROOT_PATH.conf_get_param('data_location').'cache/piwigo_latest_news-'.$lang_info['code'].'.cache.php';
+  if (!is_file($cache_path) or filemtime($cache_path) < strtotime('24 hours ago'))
+  {
+    $url = PHPWG_URL.'/ws.php?method=porg.news.getLatest&format=json';
+
+    if (fetchRemote($url, $content))
+    {
+      $all_news = array();
+
+      $porg_news_getLatest = json_decode($content, true);
+
+      if (isset($porg_news_getLatest['result']))
+      {
+        $topic = $porg_news_getLatest['result'];
+
+        $news = array(
+          'id' => $topic['topic_id'],
+          'subject' => $topic['subject'],
+          'posted_on' => $topic['posted_on'],
+          'posted' => format_date($topic['posted_on']),
+          'url' => $topic['url'],
+        );
+      }
+
+      if (mkgetdir(dirname($cache_path)))
+      {
+        file_put_contents($cache_path, serialize($news));
+      }
+    }
+    else
+    {
+      return array();
+    }
+  }
+
+  if (is_null($news))
+  {
+    $news = unserialize(file_get_contents($cache_path));
+  }
+
+  return $news;
+}
+
+function get_graphics_library()
+{
+  global $conf;
+
+  include_once(PHPWG_ROOT_PATH.'admin/include/image.class.php');
+
+  $library = pwg_image::get_library();
+
+  switch (pwg_image::get_library())
+  {
+    case 'ext_imagick':
+      exec($conf['ext_imagick_dir'].pwg_image::get_ext_imagick_command().' -version', $returnarray);
+      if (preg_match('/Version: ImageMagick (\d+\.\d+\.\d+-?\d*)/', $returnarray[0], $match))
+      {
+        $library.= '/'.$match[1];
+      }
+      break;
+
+    case 'imagick':
+      $img = new Imagick();
+      $version = $img->getVersion();
+      if (preg_match('/ImageMagick \d+\.\d+\.\d+-?\d*/', $version['versionString'], $match))
+      {
+        $library.= '/'.$match[0];
+      }
+      break;
+
+    case 'gd':
+      $gd_info = gd_info();
+      $library.= '/'.@$gd_info['GD Version'];
+      break;
+  }
+
+  return $library;
+}
+
+function get_graphics_library_label()
+{
+  list($library_code, $library_version) = explode('/', get_graphics_library());
+
+  $label_for_lib = array(
+    'imagick' => 'ImageMagick',
+    'ext_imagick' => 'External ImageMagick',
+    'gd' => 'GD',
+  );
+
+  return $label_for_lib[$library_code].' '.$library_version;
+}
+
+/**
+ * Returns the number of photos and their total filesize, for each file
+ * extension.
+ *
+ * Reading the whole images table is slow on a big gallery: the result is kept
+ * in the persistent cache as long as no photo is added, modified or deleted.
+ *
+ * @since 17
+ * @return array
+ */
+function get_photos_by_extension()
+{
+  global $persistent_cache;
+  static $photos_by_extension = null;
+
+  if (isset($photos_by_extension))
+  {
+    return $photos_by_extension;
+  }
+
+  $query = '
+SELECT
+    COUNT(*),
+    MAX(lastmodified)
+  FROM '.IMAGES_TABLE.'
+;';
+  list($nb_photos, $lastmodified) = pwg_db_fetch_row(pwg_query($query));
+
+  $cache_key = $persistent_cache->make_key(array(__FUNCTION__, $nb_photos, $lastmodified));
+
+  if (!$persistent_cache->get($cache_key, $photos_by_extension))
+  {
+    $query = '
+SELECT
+    COUNT(*) AS ext_counter,
+    SUBSTRING_INDEX(path,".",-1) AS ext,
+    SUM(filesize) AS filesize
+  FROM '.IMAGES_TABLE.'
+  GROUP BY ext
+;';
+    $photos_by_extension = query2array($query, 'ext');
+
+    $persistent_cache->set($cache_key, $photos_by_extension);
+  }
+
+  return $photos_by_extension;
+}
+
+function get_pwg_general_statitics()
+{
+  $stats = array();
+
+  $photos_by_extension = get_photos_by_extension();
+  $stats['nb_photos'] = array_sum(array_column($photos_by_extension, 'ext_counter'));
+
+  $query = '
+SELECT COUNT(*)
+  FROM '.CATEGORIES_TABLE.'
+;';
+  list($stats['nb_categories']) = pwg_db_fetch_row(pwg_query($query));
+
+  $query = '
+SELECT COUNT(*)
+  FROM '.TAGS_TABLE.'
+;';
+  list($stats['nb_tags']) = pwg_db_fetch_row(pwg_query($query));
+
+  $query = '
+SELECT COUNT(*)
+  FROM '.IMAGE_TAG_TABLE.'
+;';
+  list($stats['nb_image_tag']) = pwg_db_fetch_row(pwg_query($query));
+
+  $query = '
+SELECT COUNT(*)
+  FROM '.USERS_TABLE.'
+;';
+  list($stats['nb_users']) = pwg_db_fetch_row(pwg_query($query));
+
+  $query = '
+SELECT
+    COUNT(*)
+  FROM '.USER_INFOS_TABLE.'
+  WHERE status IN (\'webmaster\', \'admin\')
+;';
+  list($stats['nb_admins']) = pwg_db_fetch_row(pwg_query($query));
+
+  $query = '
+SELECT COUNT(*)
+  FROM `'.GROUPS_TABLE.'`
+;';
+  list($stats['nb_groups']) = pwg_db_fetch_row(pwg_query($query));
+
+  $query = '
+SELECT COUNT(*)
+  FROM '.RATE_TABLE.'
+;';
+  list($stats['nb_rates']) = pwg_db_fetch_row(pwg_query($query));
+
+  $query = '
+SELECT
+    SUM(nb_pages)
+  FROM '.HISTORY_SUMMARY_TABLE.'
+  WHERE month IS NULL
+;';
+  list($stats['nb_views']) = pwg_db_fetch_row(pwg_query($query));
+
+  $stats['disk_usage'] = array_sum(array_column($photos_by_extension, 'filesize'));
+
+  $query = '
+SELECT
+    COUNT(*),
+    SUM(filesize)
+  FROM '.IMAGE_FORMAT_TABLE.'
+;';
+  list($stats['nb_formats'], $stats['formats_disk_usage']) = pwg_db_fetch_row(pwg_query($query));
+
+  $stats['disk_usage'] += $stats['formats_disk_usage'];
+
+  return $stats;
+}
+
+function get_installation_date()
+{
+  $candidate = null;
+
+  // Piwigo first beta versions were created in septembre 2001, so it's not possible
+  // to have an installation prior to this "origin of times"
+  $piwigo_origins = '2001-09-01 00:00:00';
+
+  $query = '
+SELECT
+    registration_date
+  FROM '.USER_INFOS_TABLE.'
+  WHERE user_id = 2
+;';
+  $users = query2array($query);
+  if (count($users) > 0)
+  {
+    $candidate = $users[0]['registration_date'];
+  }
+
+  if (empty($candidate) or strtotime($candidate) < strtotime($piwigo_origins))
+  {
+    $query = '
+SELECT
+    MIN(registration_date) AS min_registration_date
+  FROM '.USER_INFOS_TABLE.'
+  WHERE registration_date > \''.$piwigo_origins.'\'
+;';
+    $users = query2array($query);
+    if (count($users) > 0)
+    {
+      $candidate = $users[0]['min_registration_date'];
+    }
+  }
+
+  if (empty($candidate) or strtotime($candidate) < strtotime($piwigo_origins))
+  {
+    // let's find another candidate
+    $query = '
+SELECT
+    date_available
+  FROM '.IMAGES_TABLE.'
+  ORDER BY id ASC
+  LIMIT 1
+;';
+    $images = query2array($query);
+    if (count($images) > 0)
+    {
+      $candidate = $images[0]['date_available'];
+    }
+  }
+
+  return $candidate;
+}
+
+/**
+ * Removes PHP files from opcache, to be called right after a zip extraction.
+ *
+ * @since 17
+ * @param array $extracted_files as returned by PclZip::extract
+ */
+function invalidate_opcache_files($extracted_files)
+{
+  if (!function_exists('opcache_invalidate'))
+  {
+    return;
+  }
+
+  foreach ($extracted_files as $file)
+  {
+    if (preg_match('/\.php$/', $file['filename']))
+    {
+      // "@" because a warning is raised for each file if opcache.restrict_api is set
+      @opcache_invalidate($file['filename'], true);
+    }
+  }
 }

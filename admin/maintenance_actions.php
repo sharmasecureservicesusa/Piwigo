@@ -6,11 +6,14 @@
 // | file that was distributed with this source code.                      |
 // +-----------------------------------------------------------------------+
 
+fs_quick_check();
+
 // +-----------------------------------------------------------------------+
 // |                                actions                                |
 // +-----------------------------------------------------------------------+
 
 $action = isset($_GET['action']) ? $_GET['action'] : '';
+$register_activity = true;
 
 switch ($action)
 {
@@ -22,6 +25,7 @@ switch ($action)
   case 'lock_gallery' :
   {
     conf_update_param('gallery_locked', 'true');
+    pwg_activity('system', ACTIVITY_SYSTEM_CORE, 'maintenance', array('maintenance_action'=>$action));
     redirect(get_root_url().'admin.php?page=maintenance');
     break;
   }
@@ -29,6 +33,7 @@ switch ($action)
   {
     conf_update_param('gallery_locked', 'false');
     $_SESSION['page_infos'] = array(l10n('Gallery unlocked'));
+    pwg_activity('system', ACTIVITY_SYSTEM_CORE, 'maintenance', array('maintenance_action'=>$action));
     redirect(get_root_url().'admin.php?page=maintenance');
     break;
   }
@@ -40,6 +45,7 @@ switch ($action)
     update_category('all');
     update_global_rank();
     invalidate_user_cache(true);
+    $page['infos'][] = sprintf('%s : %s', l10n('Update albums informations'), l10n('action successfully performed.'));
     break;
   }
   case 'images' :
@@ -49,16 +55,19 @@ switch ($action)
 		include_once(PHPWG_ROOT_PATH.'include/functions_rate.inc.php');
     update_rating_score();
     invalidate_user_cache();
+    $page['infos'][] = sprintf('%s : %s', l10n('Update photos information'), l10n('action successfully performed.'));
     break;
   }
   case 'delete_orphan_tags' :
   {
     delete_orphan_tags();
+    $page['infos'][] = sprintf('%s : %s', l10n('Delete orphan tags'), l10n('action successfully performed.'));
     break;
   }
   case 'user_cache' :
   {
     invalidate_user_cache();
+    $page['infos'][] = sprintf('%s : %s', l10n('Purge user cache'), l10n('action successfully performed.'));
     break;
   }
   case 'history_detail' :
@@ -68,6 +77,7 @@ DELETE
   FROM '.HISTORY_TABLE.'
 ;';
     pwg_query($query);
+    $page['infos'][] = sprintf('%s : %s', l10n('Purge history detail'), l10n('action successfully performed.'));
     break;
   }
   case 'history_summary' :
@@ -77,6 +87,7 @@ DELETE
   FROM '.HISTORY_SUMMARY_TABLE.'
 ;';
     pwg_query($query);
+    $page['infos'][] = sprintf('%s : %s', l10n('Purge history summary'), l10n('action successfully performed.'));
     break;
   }
   case 'sessions' :
@@ -121,7 +132,7 @@ DELETE
 ;';
       pwg_query($query);
     }
-
+    $page['infos'][] = sprintf('%s : %s', l10n('Purge sessions'), l10n('action successfully performed.'));
     break;
   }
   case 'feeds' :
@@ -132,6 +143,7 @@ DELETE
   WHERE last_check IS NULL
 ;';
     pwg_query($query);
+    $page['infos'][] = sprintf('%s : %s', l10n('Purge never used notification feeds'), l10n('action successfully performed.'));
     break;
   }
   case 'database' :
@@ -144,6 +156,13 @@ DELETE
     include_once(PHPWG_ROOT_PATH.'admin/include/check_integrity.class.php');
     $c13y = new check_integrity();
     $c13y->maintenance();
+    $page['infos'][] = sprintf('%s : %s', l10n('Reinitialize check integrity'), l10n('action successfully performed.'));
+    break;
+  }
+  case 'empty_lounge':
+  {
+    $rows = empty_lounge();
+    $page['infos'][] = sprintf('%d photos were moved from the upload lounge to their albums', count($rows));
     break;
   }
   case 'search' :
@@ -153,6 +172,7 @@ DELETE
   FROM '.SEARCH_TABLE.'
 ;';
     pwg_query($query);
+    sprintf('%s : %s', l10n('Reinitialize check integrity'), l10n('action successfully performed.'));
     break;
   }
   case 'compiled-templates':
@@ -160,6 +180,7 @@ DELETE
     $template->delete_compiled_templates();
     FileCombiner::clear_combined_files();
     $persistent_cache->purge(true);
+    $page['infos'][] = sprintf('%s : %s', l10n('Purge compiled templates'), l10n('action successfully performed.'));
     break;
   }
   case 'derivatives':
@@ -173,6 +194,7 @@ DELETE
         clear_derivative_cache($type_to_clear);
       }
     }
+    $page['infos'][] = l10n('action successfully performed.');
     break;
   }
 
@@ -225,14 +247,20 @@ DELETE
         $page['infos'][] = l10n('You are running the latest version of Piwigo.');
       }
     }
+    $page['infos'][] = l10n('action successfully performed.');
   }
 
   default :
   {
+    $register_activity = false;
     break;
   }
 }
 
+if ($register_activity)
+{
+  pwg_activity('system', ACTIVITY_SYSTEM_CORE, 'maintenance', array('maintenance_action'=>$action));
+}
 
 // +-----------------------------------------------------------------------+
 // |                             template init                             |
@@ -241,6 +269,11 @@ DELETE
 $template->set_filenames(array('maintenance'=>'maintenance_actions.tpl'));
 $pwg_token = get_pwg_token();
 $url_format = get_root_url().'admin.php?page=maintenance&amp;action=%s&amp;pwg_token='.get_pwg_token();
+
+if (!is_webmaster()) 
+{
+  $page['warnings'][] = str_replace('%s', l10n('user_status_webmaster'), l10n('%s status is required to edit parameters.'));
+}
 
 $purge_urls[l10n('All')] = 'all';
 foreach(ImageStdParams::get_defined_type_map() as $params)
@@ -255,6 +288,7 @@ list($db_current_date) = pwg_db_fetch_row(pwg_query('SELECT now();'));
 
 $template->assign(
   array(
+    'maint_actions' => $maint_actions,
     'U_MAINT_CATEGORIES' => sprintf($url_format, 'categories'),
     'U_MAINT_IMAGES' => sprintf($url_format, 'images'),
     'U_MAINT_ORPHAN_TAGS' => sprintf($url_format, 'delete_orphan_tags'),
@@ -290,6 +324,16 @@ $template->assign(
 // graphics library
 switch (pwg_image::get_library())
 {
+  case 'ext_imagick':
+    $library = 'External ImageMagick';
+    exec($conf['ext_imagick_dir'].pwg_image::get_ext_imagick_command().' -version', $returnarray);
+    if (preg_match('/Version: ImageMagick (\d+\.\d+\.\d+-?\d*)/', $returnarray[0], $match))
+    {
+      $library .= ' ' . $match[1];
+    }
+    $template->assign('GRAPHICS_LIBRARY', $library);
+    break;
+
   case 'imagick':
     $library = 'ImageMagick';
     $img = new Imagick();
@@ -300,17 +344,7 @@ switch (pwg_image::get_library())
     }
     $template->assign('GRAPHICS_LIBRARY', $library);
     break;
-
-  case 'ext_imagick':
-    $library = 'External ImageMagick';
-    exec($conf['ext_imagick_dir'].'convert -version', $returnarray);
-    if (preg_match('/Version: ImageMagick (\d+\.\d+\.\d+-?\d*)/', $returnarray[0], $match))
-    {
-      $library .= ' ' . $match[1];
-    }
-    $template->assign('GRAPHICS_LIBRARY', $library);
-    break;
-
+    
   case 'gd':
     $gd_info = gd_info();
     $template->assign('GRAPHICS_LIBRARY', 'GD '.@$gd_info['GD Version']);
@@ -333,6 +367,25 @@ else
       )
     );
 }
+
+$query = '
+SELECT
+    COUNT(*)
+  FROM '.LOUNGE_TABLE.'
+;';
+list($nb_lounge) = pwg_db_fetch_row(pwg_query($query));
+
+if ($nb_lounge > 0)
+{
+  $template->assign(
+    array(
+      'U_EMPTY_LOUNGE' => sprintf($url_format, 'empty_lounge'),
+      'LOUNGE_COUNTER' => $nb_lounge,
+    )
+  );
+}
+
+$template->assign('isWebmaster', (is_webmaster()) ? 1 : 0);
 
 // +-----------------------------------------------------------------------+
 // | Define advanced features                                              |

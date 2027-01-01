@@ -189,6 +189,86 @@ if (isset($_POST['submitFilter']))
     }
   }
 
+  if (isset($_POST['filter_filetype_use']) && !empty($_POST['filter_filetype']))
+  {
+
+    check_input_parameter('filter_filetype', $_POST, true, '/^[a-z0-9]+$/');
+    $_SESSION['bulk_manager_filter']['filetype'] = array_map('trim', $_POST['filter_filetype']);
+  }
+
+  if (isset($_POST['filter_people_use']) && !empty($_POST['filter_people']))
+  {
+    check_input_parameter('filter_people', $_POST, true, PATTERN_ID);
+    // unique ids, the AND mode compares the number of distinct people
+    $_SESSION['bulk_manager_filter']['people'] = array_values(array_unique(array_map('intval', $_POST['filter_people'])));
+    $_SESSION['bulk_manager_filter']['people_mode'] = 'AND';
+
+    if (isset($_POST['people_mode']) and in_array($_POST['people_mode'], array('AND', 'OR')))
+    {
+      $_SESSION['bulk_manager_filter']['people_mode'] = $_POST['people_mode'];
+    }
+  }
+
+  if (isset($_POST['filter_date_posted_use']))
+  {
+    foreach (array('min_date', 'max_date') as $bound)
+    {
+      $field = 'filter_date_posted_'.$bound;
+      if (!empty($_POST[$field]) and !is_valid_mysql_datetime($_POST[$field]))
+      {
+        fatal_error('[Hacking attempt] the input parameter "'.$field.'" is not valid');
+      }
+    }
+
+    $min_date = $_POST['filter_date_posted_min_date'];
+    $max_date   = $_POST['filter_date_posted_max_date'];
+
+    if (!empty($_POST['filter_date_posted_single']) && $_POST['filter_date_posted_single'] == '1')
+    {
+      $_SESSION['bulk_manager_filter']['date_posted'] = array(
+        'single' => true,
+        'min_date'  => $min_date,
+      );
+    }
+    else
+    {
+      $_SESSION['bulk_manager_filter']['date_posted'] = array(
+        'min_date' => $min_date,
+        'max_date'   => $max_date,
+      );
+    }
+  }
+
+  if (isset($_POST['filter_date_created_use']))
+  {
+    foreach (array('min_date', 'max_date') as $bound)
+    {
+      $field = 'filter_date_created_'.$bound;
+      if (!empty($_POST[$field]) and !is_valid_mysql_datetime($_POST[$field]))
+      {
+        fatal_error('[Hacking attempt] the input parameter "'.$field.'" is not valid');
+      }
+    }
+
+    $min_date = $_POST['filter_date_created_min_date'];
+    $max_date   = $_POST['filter_date_created_max_date'];
+
+    if (!empty($_POST['filter_date_created_single']) && $_POST['filter_date_created_single'] == '1')
+    {
+      $_SESSION['bulk_manager_filter']['date_created'] = array(
+        'single' => true,
+        'min_date'  => $min_date,
+      );
+    }
+    else
+    {
+      $_SESSION['bulk_manager_filter']['date_created'] = array(
+        'min_date' => $min_date,
+        'max_date'   => $max_date,
+      );
+    }
+  }
+
   if (isset($_POST['filter_search_use']))
   {
     $_SESSION['bulk_manager_filter']['search']['q'] = $_POST['q'];
@@ -244,6 +324,15 @@ elseif (isset($_GET['filter']))
       }
       break;
 
+    case 'person':
+      // filter=person-12
+      if (preg_match(PATTERN_ID, $value))
+      {
+        $_SESSION['bulk_manager_filter']['people'] = array((int)$value);
+        $_SESSION['bulk_manager_filter']['people_mode'] = 'AND';
+      }
+      break;
+
     case 'level':
       if (is_numeric($value) && in_array($value, $conf['available_permission_levels']))
       {
@@ -256,6 +345,7 @@ elseif (isset($_GET['filter']))
       break;
 
     case 'dimension':
+      // filter=dimension-w10..1000-h100..5000-r0.70..2
       $dim_map = array('w'=>'width','h'=>'height','r'=>'ratio');
       foreach (explode('-', $value) as $part)
       {
@@ -263,19 +353,54 @@ elseif (isset($_GET['filter']))
         if (isset($dim_map[$part[0]]))
         {
           $type = $dim_map[$part[0]];
-          list(
-            $_SESSION['bulk_manager_filter']['dimension']['min_'.$type],
-            $_SESSION['bulk_manager_filter']['dimension']['max_'.$type]
-          ) = $values;
+
+          $filter_to_validate_for_type = array(
+            'width' => FILTER_VALIDATE_INT,
+            'height' => FILTER_VALIDATE_INT,
+            'ratio' => FILTER_VALIDATE_FLOAT,
+          );
+
+          $valid = true;
+          foreach ($values as $value)
+          {
+            if (filter_var($value, $filter_to_validate_for_type[$type]) === false)
+            {
+              $valid = false;
+            }
+          }
+
+          if ($valid)
+          {
+            list(
+              $_SESSION['bulk_manager_filter']['dimension']['min_'.$type],
+              $_SESSION['bulk_manager_filter']['dimension']['max_'.$type]
+            ) = $values;
+          }
         }
       }
       break;
 
     case 'filesize':
-      list(
-        $_SESSION['bulk_manager_filter']['filesize']['min'],
-        $_SESSION['bulk_manager_filter']['filesize']['max']
-      ) = explode('..', $value);
+      // filter=filesize-1..10
+      $values = explode('..', $value);
+
+      $valid = true;
+      foreach ($values as $value)
+      {
+        if (filter_var($value, FILTER_VALIDATE_FLOAT) === false)
+        {
+          $valid = false;
+        }
+      }
+
+      if ($valid)
+      {
+        list(
+          $_SESSION['bulk_manager_filter']['filesize']['min'],
+          $_SESSION['bulk_manager_filter']['filesize']['max']
+        ) = $values;
+      }
+
       break;
 
     default:
@@ -532,34 +657,34 @@ if (isset($_SESSION['bulk_manager_filter']['dimension']))
   $where_clauses = array();
   if (isset($_SESSION['bulk_manager_filter']['dimension']['min_width']))
   {
-    $where_clause[] = 'width >= '.$_SESSION['bulk_manager_filter']['dimension']['min_width'];
+    $where_clauses[] = 'width >= '.$_SESSION['bulk_manager_filter']['dimension']['min_width'];
   }
   if (isset($_SESSION['bulk_manager_filter']['dimension']['max_width']))
   {
-    $where_clause[] = 'width <= '.$_SESSION['bulk_manager_filter']['dimension']['max_width'];
+    $where_clauses[] = 'width <= '.$_SESSION['bulk_manager_filter']['dimension']['max_width'];
   }
   if (isset($_SESSION['bulk_manager_filter']['dimension']['min_height']))
   {
-    $where_clause[] = 'height >= '.$_SESSION['bulk_manager_filter']['dimension']['min_height'];
+    $where_clauses[] = 'height >= '.$_SESSION['bulk_manager_filter']['dimension']['min_height'];
   }
   if (isset($_SESSION['bulk_manager_filter']['dimension']['max_height']))
   {
-    $where_clause[] = 'height <= '.$_SESSION['bulk_manager_filter']['dimension']['max_height'];
+    $where_clauses[] = 'height <= '.$_SESSION['bulk_manager_filter']['dimension']['max_height'];
   }
   if (isset($_SESSION['bulk_manager_filter']['dimension']['min_ratio']))
   {
-    $where_clause[] = 'width/height >= '.$_SESSION['bulk_manager_filter']['dimension']['min_ratio'];
+    $where_clauses[] = 'width/height >= '.$_SESSION['bulk_manager_filter']['dimension']['min_ratio'];
   }
   if (isset($_SESSION['bulk_manager_filter']['dimension']['max_ratio']))
   {
     // max_ratio is a floor value, so must be a bit increased
-    $where_clause[] = 'width/height < '.($_SESSION['bulk_manager_filter']['dimension']['max_ratio']+0.01);
+    $where_clauses[] = 'width/height < '.($_SESSION['bulk_manager_filter']['dimension']['max_ratio']+0.01);
   }
 
   $query = '
 SELECT id
   FROM '.IMAGES_TABLE.'
-  WHERE '.implode(' AND ',$where_clause).'
+  WHERE '.implode(' AND ',$where_clauses).'
   '.$conf['order_by'];
 
   $filter_sets[] = query2array($query, null, 'id');
@@ -571,21 +696,144 @@ if (isset($_SESSION['bulk_manager_filter']['filesize']))
   
   if (isset($_SESSION['bulk_manager_filter']['filesize']['min']))
   {
-    $where_clause[] = 'filesize >= '.$_SESSION['bulk_manager_filter']['filesize']['min']*1024;
+    // to counter the effect of converting kB to mB and rounding, we need to go slightly lower for the minimum value
+    $where_clauses[] = 'filesize >= '.($_SESSION['bulk_manager_filter']['filesize']['min'] - 0.1)*1024;
   }
   
   if (isset($_SESSION['bulk_manager_filter']['filesize']['max']))
   {
-    $where_clause[] = 'filesize <= '.$_SESSION['bulk_manager_filter']['filesize']['max']*1024;
+    // to counter the effect of converting kB to mB and rounding, we need to go slightly higher for the maximum value
+    $where_clauses[] = 'filesize <= '.($_SESSION['bulk_manager_filter']['filesize']['max'] + 0.1)*1024;
   }
 
   $query = '
 SELECT id
   FROM '.IMAGES_TABLE.'
-  WHERE '.implode(' AND ',$where_clause).'
+  WHERE '.implode(' AND ',$where_clauses).'
   '.$conf['order_by'];
 
   $filter_sets[] = query2array($query, null, 'id');
+}
+
+if (isset($_SESSION['bulk_manager_filter']['filetype']))
+{
+  $where_clauses = array();
+  foreach ($_SESSION['bulk_manager_filter']['filetype'] as $ext)
+  {
+    $where_clauses[] = 'path LIKE \'%.'.$ext.'\'';
+  }
+
+  $query = '
+SELECT id
+  FROM '.IMAGES_TABLE.' AS i
+  WHERE ('.implode(' OR ', $where_clauses).')
+  '.$conf['order_by'].'
+;';
+
+  $filter_sets[] = query2array($query, null, 'id');
+}
+
+if (!empty($_SESSION['bulk_manager_filter']['people']))
+{
+  $person_ids = $_SESSION['bulk_manager_filter']['people'];
+
+  // AND: photos with all the selected people, OR: with any of them
+  $query = '
+SELECT image_id
+  FROM '.IMAGE_PERSON_TABLE.'
+  WHERE person_id IN ('.implode(',', $person_ids).')
+  GROUP BY image_id';
+
+  if ('OR' != ($_SESSION['bulk_manager_filter']['people_mode'] ?? 'AND') and count($person_ids) > 1)
+  {
+    $query.= '
+  HAVING COUNT(DISTINCT person_id) = '.count($person_ids);
+  }
+
+  $query.= '
+;';
+
+  $filter_sets[] = query2array($query, null, 'image_id');
+}
+
+if (isset($_SESSION['bulk_manager_filter']['date_posted']))
+{
+  $filter = $_SESSION['bulk_manager_filter']['date_posted'];
+  $min_date = pwg_db_real_escape_string($filter['min_date'] ?? null);
+  $max_date = pwg_db_real_escape_string($filter['max_date'] ?? null);
+  $where_clauses = array();
+
+  if (!empty($filter['single']))
+  {
+    if (!empty($min_date))
+    {
+      $where_clauses[] = 'date_available >= \''.$min_date.' 00:00:00\'';
+      $where_clauses[] = 'date_available <= \''.$min_date.' 23:59:59\'';
+    }
+  }
+  else
+  {
+    if (!empty($min_date))
+    {
+      $where_clauses[] = 'date_available >= \''.$min_date.' 00:00:00\'';
+    }
+    if (!empty($max_date))
+    {
+      $where_clauses[] = 'date_available <= \''.$max_date.' 23:59:59\'';
+    }
+  }
+
+  if (!empty($where_clauses))
+  {
+    $query = '
+SELECT id
+  FROM '.IMAGES_TABLE.'
+  WHERE '.implode(' AND ', $where_clauses).'
+  '.$conf['order_by'].'
+;';
+
+    $filter_sets[] = query2array($query, null, 'id');
+  }
+}
+
+if (isset($_SESSION['bulk_manager_filter']['date_created']))
+{
+  $filter = $_SESSION['bulk_manager_filter']['date_created'];
+  $min_date = pwg_db_real_escape_string($filter['min_date'] ?? null);
+  $max_date = pwg_db_real_escape_string($filter['max_date'] ?? null);
+  $where_clauses = array();
+
+  if (!empty($filter['single']))
+  {
+    if (!empty($min_date))
+    {
+      $where_clauses[] = 'date_creation >= \''.$min_date.' 00:00:00\'';
+      $where_clauses[] = 'date_creation <= \''.$min_date.' 23:59:59\'';
+    }
+  }
+  else
+  {
+    if (!empty($min_date))
+    {
+      $where_clauses[] = 'date_creation >= \''.$min_date.' 00:00:00\'';
+    }
+    if (!empty($max_date))
+    {
+      $where_clauses[] = 'date_creation <= \''.$max_date.' 23:59:59\'';
+    }
+  }
+
+  if (!empty($where_clauses))
+  {
+    $query = '
+SELECT id
+  FROM '.IMAGES_TABLE.'
+  WHERE '.implode(' AND ', $where_clauses).'
+  '.$conf['order_by'].'
+;';
+
+    $filter_sets[] = query2array($query, null, 'id');
+  }
 }
 
 if (isset($_SESSION['bulk_manager_filter']['search']) && 
@@ -785,10 +1033,6 @@ if (empty($filesizes))
 $filesizes = array_unique($filesizes);
 sort($filesizes);
 
-// add 0.1MB to the last value, to make sure the heavier photo will be in
-// the result
-$filesizes[count($filesizes)-1]+= 0.1;
-
 $filesize['list'] = implode(',', $filesizes);
 
 $filesize['bounds'] = array(
@@ -806,6 +1050,157 @@ foreach (array_keys($filesize['bounds']) as $type)
 }
 
 $template->assign('filesize', $filesize);
+
+// +-----------------------------------------------------------------------+
+// | filetype                                                              |
+// +-----------------------------------------------------------------------+
+
+$filetype = array(
+  'all' => array(),
+  'selected' => array()
+);
+
+$query = '
+SELECT
+    LOWER(SUBSTRING_INDEX(path, ".", -1)) AS ext,
+    COUNT(id) AS counter
+  FROM '.IMAGES_TABLE.'
+  WHERE path IS NOT NULL AND path != ""
+  GROUP BY ext
+  ORDER BY counter DESC
+;';
+
+$result = pwg_query($query);
+while ($row = pwg_db_fetch_assoc($result))
+{
+  $filetype['all'][$row['ext']] = $row['counter'];
+}
+
+if (isset($_SESSION['bulk_manager_filter']['filetype']))
+{
+  $filetype['selected'] = $_SESSION['bulk_manager_filter']['filetype'];
+}
+
+$template->assign('filetype', $filetype);
+
+// +-----------------------------------------------------------------------+
+// | people                                                                |
+// +-----------------------------------------------------------------------+
+
+$people = array(
+  'all' => array(),
+  'selected' => array(),
+);
+
+// all people, visible in the gallery or not, with at least one photo
+$query = '
+SELECT
+    p.id,
+    p.name,
+    COUNT(ip.image_id) AS counter
+  FROM '.PERSONS_TABLE.' AS p
+    INNER JOIN '.IMAGE_PERSON_TABLE.' AS ip ON ip.person_id = p.id
+  GROUP BY p.id, p.name
+  ORDER BY p.name
+;';
+$people['all'] = query2array($query);
+
+// option data for selectize, the name is rendered escaped by the script
+foreach ($people['all'] as $i => $person)
+{
+  $people['all'][$i]['data'] = json_encode(
+    array(
+      'name' => $person['name'],
+      'counter' => (int)$person['counter'],
+    )
+  );
+}
+
+if (isset($_SESSION['bulk_manager_filter']['people']))
+{
+  $people['selected'] = $_SESSION['bulk_manager_filter']['people'];
+}
+
+$template->assign('people', $people);
+
+// +-----------------------------------------------------------------------+
+// | date_posted                                                           |
+// +-----------------------------------------------------------------------+
+
+$date_posted = array(
+  'bounds'   => array('min_date' => '', 'max_date' => ''),
+  'selected' => array('min_date' => '', 'max_date' => '', 'single' => false),
+);
+
+$query = '
+SELECT
+    MIN(date_available) AS min_date,
+    MAX(date_available) AS max_date
+  FROM '.IMAGES_TABLE.'
+;';
+
+$row = pwg_db_fetch_assoc(pwg_query($query));
+
+// MIN/MAX return NULL when no photo matches (empty gallery, no creation date)
+if ($row and !is_null($row['min_date']))
+{
+  $date_posted['bounds']['min_date'] = substr($row['min_date'], 0, 10);
+  $date_posted['bounds']['max_date']   = substr($row['max_date'], 0, 10);
+}
+
+$date_posted['selected']['min_date'] = isset($_SESSION['bulk_manager_filter']['date_posted']['min_date'])
+  ? $_SESSION['bulk_manager_filter']['date_posted']['min_date']
+  : $date_posted['bounds']['min_date'];
+
+$date_posted['selected']['max_date'] = isset($_SESSION['bulk_manager_filter']['date_posted']['max_date'])
+  ? $_SESSION['bulk_manager_filter']['date_posted']['max_date']
+  : $date_posted['bounds']['max_date'];
+
+$date_posted['selected']['single'] = isset($_SESSION['bulk_manager_filter']['date_posted']['single'])
+  ? $_SESSION['bulk_manager_filter']['date_posted']['single']
+  : false;
+
+$template->assign('date_posted', $date_posted);
+
+// +-----------------------------------------------------------------------+
+// | date_created                                                          |
+// +-----------------------------------------------------------------------+
+
+$date_created = array(
+  'bounds'   => array('min_date' => '', 'max_date' => ''),
+  'selected' => array('min_date' => '', 'max_date' => '', 'single' => false),
+);
+
+$query = '
+SELECT
+    MIN(date_creation) AS min_date,
+    MAX(date_creation) AS max_date
+  FROM '.IMAGES_TABLE.'
+  WHERE date_creation IS NOT NULL
+;';
+
+$row = pwg_db_fetch_assoc(pwg_query($query));
+
+// MIN/MAX return NULL when no photo matches (empty gallery, no creation date)
+if ($row and !is_null($row['min_date']))
+{
+  $date_created['bounds']['min_date'] = substr($row['min_date'], 0, 10);
+  $date_created['bounds']['max_date']   = substr($row['max_date'], 0, 10);
+}
+
+$date_created['selected']['min_date'] = isset($_SESSION['bulk_manager_filter']['date_created']['min_date'])
+  ? $_SESSION['bulk_manager_filter']['date_created']['min_date']
+  : $date_created['bounds']['min_date'];
+
+$date_created['selected']['max_date'] = isset($_SESSION['bulk_manager_filter']['date_created']['max_date'])
+  ? $_SESSION['bulk_manager_filter']['date_created']['max_date']
+  : $date_created['bounds']['max_date'];
+
+$date_created['selected']['single'] = isset($_SESSION['bulk_manager_filter']['date_created']['single'])
+  ? $_SESSION['bulk_manager_filter']['date_created']['single']
+  : false;
+
+$template->assign('date_created', $date_created);
 
 // +-----------------------------------------------------------------------+
 // |                         open specific mode                            |

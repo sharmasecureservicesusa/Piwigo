@@ -100,8 +100,8 @@ $lang['created on %s'] = "%s ರಂದು ತೆರೆಯಲಾಗಿದೆ";
 $lang['Created on'] = "ರಂದು ರಚಿಸಲಾಗಿದೆ";
 $lang['Creation date'] = "ರಚಿಸಲಾದ ದಿನಾಂಕ";
 $lang['Current password is wrong'] = "ಈಗಿನ ಗುಪ್ತಪದ ತಪ್ಪಾಗಿದೆ";
-$lang['customize the appareance of the gallery'] = "ಚಿತ್ರಶಾಲೆ (ಗ್ಯಾಲರಿ)ಯ ವಿನ್ಯಾಸ ಬದಲಾಯಿಸಿ";
-$lang['Customize'] = "ವಿನ್ಯಾಸ ಬದಲಿಸಿ";
+
+
 $lang['Date created, new &rarr; old'] = 'ರಚಿಸಲಾದ ದಿನಾಂಕ, ಹೊಸ &rarr; ಹಳೆಯ';
 $lang['Date created, old &rarr; new'] = 'ರಚಿಸಲಾದ ದಿನಾಂಕ, ಹಳೆಯ &rarr; ಹೊಸ';
 $lang['Date posted, new &rarr; old'] = 'ದಿನಾಂಕ, ಹೊಸ &rarr; ಹಳೆಯ';
@@ -403,4 +403,15 @@ $lang['%d photos per page'] = '%d ಚಿತ್ರಗಳು ಪ್ರತಿ ಪ�
 $lang['Password confirmation is missing. Please confirm the chosen password.'] = 'ಪ್ರವೇಶಪದದ ಅನುಮೋದನೆ ಕಾಣೆಯಾಗಿದೆ. ದಯವಿಟ್ಟು ನಿಮ್ಮ ಆಯ್ಕೆಯ ಪ್ರವೇಶಪದವನ್ನು ಅನುಮೋದಿಸಿ.';
 $lang['Password is missing. Please enter the password.'] = 'ಪ್ರವೇಶಪದ ಕಾಣೆಯಾಗಿದೆ. ದಯವಿಟ್ಟು ಪ್ರವೇಶಪದವನ್ನು ನಮೂದಿಸಿ.';
 $lang['Theme'] = 'ಥೀಮ್';
-?>
+$lang['generate random password'] = 'ಯಾವುದೋ ಒಂದು ಗುಪ್ತಪದವನ್ನು ರಚಿಸಿ';
+$lang['Related albums'] = 'ಸಂಬಂಧಿತ ಸಂಪುಟಗಳು';
+$lang['Photo title'] = 'ಚಿತ್ರದ ಶೀರ್ಷಿಕೆ';
+$lang['Photo description'] = 'ಚಿತ್ರದ ವಿವರಣೆ';
+$lang['Password: ********** (no copy by email)'] = 'ಗುಪ್ತಪದ: ********** (no copy by email)';
+$lang['No results for'] = 'ಯಾವುದೇ ಫಲಿತಾಂಶಗಳಿಲ್ಲ';
+$lang['Link: %s'] = 'ಕೊಂಡಿ :  %s';
+$lang['Invalid username or password!'] = 'ಅಸಿಂಧುವಾದ ಬಳಕೆದಾರರ ಹೆಸರು ಅಥವಾ ಗುಪ್ತಪದ!';
+$lang['Album name, Z &rarr; A'] = 'ಸಂಪುಟದ ಹೆಸರು, Z &rarr; A';
+$lang['Album name, A &rarr; Z'] = 'ಸಂಪುಟದ ಹೆಸರು, A &rarr; Z';
+$lang['Apply on properties'] = 'ಗುಣವಿಶೇಷಗಳ ಮೇಲೆ ಅನ್ವಯಿಸಿ';
+$lang['Your authentication key is no longer valid.'] = 'ನಿಮ್ಮ ಧೃಢೀಕರಣದ ಕೀ ಅಸಿಂಧುವಾಗಿದೆ';

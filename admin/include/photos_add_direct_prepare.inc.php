@@ -14,6 +14,7 @@ $template->assign(
     array(
       'F_ADD_ACTION'=> PHOTOS_ADD_BASE_URL,
       'chunk_size' => $conf['upload_form_chunk_size'],
+      'max_file_size' => $conf['upload_form_max_file_size'],
       'ADMIN_PAGE_TITLE' => l10n('Upload Photos'),
     )
   );
@@ -100,9 +101,6 @@ SELECT id, uppercats
   if (pwg_db_num_rows($result) == 1)
   {
     $selected_category = array($_GET['album']);
-    
-    // lets put in the session to persist in case of upload method switch
-    $_SESSION['selected_category'] = $selected_category;
 
     $cat = pwg_db_fetch_assoc($result);
     $template->assign('ADD_TO_ALBUM', get_cat_display_name_cache($cat['uppercats'], null));
@@ -112,15 +110,11 @@ SELECT id, uppercats
     fatal_error('[Hacking attempt] the album id = "'.$_GET['album'].'" is not valid');
   }
 }
-else if (isset($_SESSION['selected_category']))
-{
-  $selected_category = $_SESSION['selected_category'];
-}
 else
 {
   // we need to know the category in which the last photo was added
   $query = '
-SELECT category_id
+SELECT category_id, c.uppercats
   FROM '.IMAGES_TABLE.' AS i
     JOIN '.IMAGE_CATEGORY_TABLE.' AS ic ON image_id = i.id
     JOIN '.CATEGORIES_TABLE.' AS c ON category_id = c.id
@@ -133,6 +127,8 @@ SELECT category_id
   {
     $row = pwg_db_fetch_assoc($result);
     $selected_category = array($row['category_id']);
+    $selected_category_name = get_cat_display_name_cache($row['uppercats'], null);
+    $template->assign('selected_category_name', $selected_category_name);
   }
 }
 
@@ -191,7 +187,7 @@ if (!isset($_SESSION['upload_hide_warnings']))
 {
   $setup_warnings = array();
   
-  if ($conf['use_exif'] and !function_exists('read_exif_data'))
+  if ($conf['use_exif'] and !function_exists('exif_read_data'))
   {
     $setup_warnings[] = l10n('Exif extension not available, admin should disable exif use');
   }

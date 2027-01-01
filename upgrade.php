@@ -6,6 +6,44 @@
 // | file that was distributed with this source code.                      |
 // +-----------------------------------------------------------------------+
 
+// the administration of the previous version has just overwritten the PHP files but may not have
+// removed the old ones from opcache. Without this, the next pages could run the old code on the
+// upgraded database. It must be done before opcache gets disabled (opcache_invalidate would have
+// no effect) and without any include (the included file could be an old one).
+if (function_exists('opcache_invalidate'))
+{
+  $opcache_files = glob('./*.php');
+  foreach (array('admin', 'include', 'install', 'language', 'plugins', 'themes') as $opcache_dir)
+  {
+    $opcache_iterator = new RecursiveIteratorIterator(
+      new RecursiveDirectoryIterator('./'.$opcache_dir, FilesystemIterator::SKIP_DOTS),
+      RecursiveIteratorIterator::LEAVES_ONLY,
+      RecursiveIteratorIterator::CATCH_GET_CHILD // ignore unreadable directories
+    );
+    foreach ($opcache_iterator as $opcache_file)
+    {
+      if ('php' == $opcache_file->getExtension())
+      {
+        $opcache_files[] = $opcache_file->getPathname();
+      }
+    }
+  }
+
+  foreach ($opcache_files as $opcache_file)
+  {
+    // "@" because a warning is raised for each file if opcache.restrict_api is set
+    @opcache_invalidate($opcache_file);
+  }
+}
+
+// right after the overwrite of previous version files by the unzip in the administration,
+// PHP engine might still have old files in cache. We do not want to use the cache and
+// force reload of all application files. Thus we disable opcache.
+if (function_exists('ini_set'))
+{
+  @ini_set('opcache.enable', 0);
+}
+
 define('PHPWG_ROOT_PATH', './');
 
 // load config file
@@ -78,7 +116,7 @@ function get_columns_of($tables)
   foreach ($tables as $table)
   {
     $query = '
-DESC '.$table.'
+DESC `'.$table.'`
 ;';
     $result = pwg_query($query);
 
@@ -189,11 +227,6 @@ load_language( 'common.lang', '', array('language'=>$language, 'target_charset'=
 load_language( 'admin.lang', '', array('language'=>$language, 'target_charset'=>'utf-8', 'no_fallback' => true) );
 load_language( 'install.lang', '', array('language'=>$language, 'target_charset'=>'utf-8', 'no_fallback' => true) );
 load_language( 'upgrade.lang', '', array('language'=>$language, 'target_charset'=>'utf-8', 'no_fallback' => true) );
-// check php version
-if (version_compare(PHP_VERSION, REQUIRED_PHP_VERSION, '<'))
-{
-  include(PHPWG_ROOT_PATH.'install/php5_apache_configuration.php');
-}
 
 // +-----------------------------------------------------------------------+
 // |                          database connection                          |
@@ -218,6 +251,29 @@ $template->assign(array(
   'L_UPGRADE_HELP' => l10n('Need help ? Ask your question on <a href="%s">Piwigo message board</a>.', PHPWG_URL.'/forum'),
   )
 );
+
+// +-----------------------------------------------------------------------+
+// | Database server version                                               |
+// +-----------------------------------------------------------------------+
+
+// The administration of the previous version only checks the PHP version before
+// it overwrites the files, so the user may discover the problem here. It must be
+// checked before any change in the database: going back to the previous version
+// then only requires to put its files back.
+if (!is_null(pwg_db_get_version_requirement_failure()))
+{
+  $template->assign(
+    'database_too_old',
+    // same message as in the installation, already translated
+    l10n(
+      'MySQL %s required (this server runs %s)',
+      REQUIRED_MYSQL_VERSION.' / MariaDB '.REQUIRED_MARIADB_VERSION,
+      pwg_get_db_version()
+      )
+    );
+  $template->pparse('upgrade');
+  exit();
+}
 
 // +-----------------------------------------------------------------------+
 // | Remote sites are not compatible with Piwigo 2.4+                      |
@@ -353,6 +409,30 @@ SELECT id
   {
     $current_release = '2.10.0';
   }
+  else if (!in_array(162, $applied_upgrades))
+  {
+    $current_release = '11.0.0';
+  }
+  else if (!in_array(164, $applied_upgrades))
+  {
+    $current_release = '12.0.0';
+  }
+  else if (!in_array(170, $applied_upgrades))
+  {
+    $current_release = '13.0.0';
+  }
+  else if (!in_array(174, $applied_upgrades))
+  {
+    $current_release = '14.0.0';
+  }
+  else if (!in_array(181, $applied_upgrades))
+  {
+    $current_release = '15.0.0';
+  }
+  else if (!in_array(185, $applied_upgrades))
+  {
+    $current_release = '16.0.0';
+  }
   else
   {
     // confirm that the database is in the same version as source code files
@@ -372,6 +452,13 @@ $page['infos'] = array();
 $page['errors'] = array();
 $mysql_changes = array();
 
+// check php version
+if (version_compare(PHP_VERSION, REQUIRED_PHP_VERSION, '<'))
+{
+  // include(PHPWG_ROOT_PATH.'install/php5_apache_configuration.php'); // to remove, with all its related content
+  $page['errors'][] = l10n('PHP version %s required (you are running on PHP %s)', REQUIRED_PHP_VERSION, PHP_VERSION);
+}
+
 check_upgrade_access_rights();
 
 if ((isset($_POST['submit']) or isset($_GET['now']))
@@ -388,6 +475,9 @@ if ((isset($_POST['submit']) or isset($_GET['now']))
     $conf['die_on_sql_error'] = false;
     include($upgrade_file);
     conf_update_param('piwigo_db_version', get_branch_from_version(PHPWG_VERSION));
+
+    //Conf delete param on last major update for whats new popin to be displayed when changing major version
+    conf_delete_param('last_major_update');
 
     // Something to add in database.inc.php?
     if (!empty($mysql_changes))
@@ -439,13 +529,6 @@ if ((isset($_POST['submit']) or isset($_GET['now']))
     $page['infos_sav'] = $page['infos'];
     $page['infos'] = array();
 
-    $query = '
-REPLACE INTO '.PLUGINS_TABLE.'
-  (id, state)
-  VALUES (\'TakeATour\', \'active\')
-;';
-    pwg_query($query);
-
     $template->assign(
       array(
         'button_label' => l10n('Home'),
@@ -460,6 +543,13 @@ REPLACE INTO '.PLUGINS_TABLE.'
       
       if (file_exists(PHPWG_PLUGINS_PATH .'TakeATour/tours/'.$version_.'/config.inc.php'))
       {
+        $query = '
+REPLACE INTO '.PLUGINS_TABLE.'
+  (id, state)
+  VALUES (\'TakeATour\', \'active\')
+;';
+        pwg_query($query);
+
         // we need the secret key for get_pwg_token()
         load_conf_from_db();
         
@@ -472,7 +562,17 @@ REPLACE INTO '.PLUGINS_TABLE.'
       }
     }
 
+    if (!isset($_SESSION['connected_with']))
+    {
+      $_SESSION['connected_with'] = 'pwg_ui';
+    }
+
     // Delete cache data
+    include(PHPWG_ROOT_PATH . 'include/cache.class.php');
+
+    // invalidate_user_cache will purge persistent_cache so it needs to be instantiated first
+    $persistent_cache = new PersistentFileCache();
+
     invalidate_user_cache(true);
     $template->delete_compiled_templates();
 

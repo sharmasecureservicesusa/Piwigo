@@ -517,6 +517,11 @@ Request format: ".@$this->_requestFormat." Response format: ".@$this->_responseF
       return new PwgError(401, 'Access denied');
     }
 
+    if (!$this->isAuthorizedMethodForAPIKEY($methodName))
+    {
+      return new PwgError(401, 'Access denied');
+    }
+
     // parameter check and data correction
     $signature = $method['signature'];
     $missing_params = array();
@@ -558,6 +563,19 @@ Request format: ".@$this->_requestFormat." Response format: ".@$this->_responseF
         
         if ( self::hasFlag($flags, WS_PARAM_FORCE_ARRAY) )
         {
+          // since Piwigo 17, a list of integers (such as image ids) can also
+          // be given as a comma separated string, "1,2,3". It is a single
+          // input variable instead of one per value, so PHP max_input_vars
+          // can't truncate long lists.
+          if (
+            is_string($the_param)
+            and self::hasFlag($options['type'], WS_TYPE_INT)
+            and preg_match('/^\s*-?\d+\s*(,\s*-?\d+\s*)+$/', $the_param)
+            )
+          {
+            $the_param = array_map('trim', explode(',', $the_param));
+          }
+
           self::makeArrayParam($the_param);
         }
         
@@ -584,7 +602,14 @@ Request format: ".@$this->_requestFormat." Response format: ".@$this->_responseF
     }
     
     $result = trigger_change('ws_invoke_allowed', true, $methodName, $params);
-    if ( strtolower( @get_class($result) )!='pwgerror')
+    
+    $is_error = false;
+    if ($result instanceof PwgError)
+    {
+      $is_error = true;
+    }
+
+    if (!$is_error)
     {
       if ( !empty($method['include']) )
       {
@@ -631,6 +656,7 @@ Request format: ".@$this->_requestFormat." Response format: ".@$this->_responseF
         'name' => $name,
         'optional' => self::hasFlag($options['flags'], WS_PARAM_OPTIONAL),
         'acceptArray' => self::hasFlag($options['flags'], WS_PARAM_ACCEPT_ARRAY),
+        'forceArray' => self::hasFlag($options['flags'], WS_PARAM_FORCE_ARRAY), // since 17
         'type' => 'mixed',
         );
       
@@ -671,6 +697,28 @@ Request format: ".@$this->_requestFormat." Response format: ".@$this->_responseF
       $res['params'][] = $param_data;
     }
     return $res;
+  }
+
+  function isAuthorizedMethodForAPIKEY($methodName)
+  {
+    global $conf;
+
+    // if the request is made with an API key (via header or session API key),
+    // we check whether the requested method is on the 
+    // list of prohibited methods ($conf['api_key_forbidden_methods']) for API keys
+    // if it is, access is refused (false)
+    if (
+      defined('PWG_API_KEY_REQUEST')
+      OR (isset($_SESSION['connected_with']) AND 'ws_session_login_api_key' === $_SESSION['connected_with'])
+    )
+    {
+      if (in_array($methodName, $conf['api_key_forbidden_methods']))
+      {
+        return false;
+      }
+    }
+
+    return true;
   }
 }
 ?>

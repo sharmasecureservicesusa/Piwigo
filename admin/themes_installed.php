@@ -11,6 +11,11 @@ if( !defined("PHPWG_ROOT_PATH") )
   die ("Hacking attempt!");
 }
 
+if (!is_webmaster())
+{
+  $page['warnings'][] = str_replace('%s', l10n('user_status_webmaster'), l10n('%s status is required to edit parameters.'));
+}
+
 include_once(PHPWG_ROOT_PATH.'admin/include/themes.class.php');
 
 $base_url = get_root_url().'admin.php?page='.$page['page'];
@@ -21,8 +26,10 @@ $themes = new themes();
 // |                          perform actions                              |
 // +-----------------------------------------------------------------------+
 
-if (isset($_GET['action']) and isset($_GET['theme']))
+if (isset($_GET['action']) and isset($_GET['theme']) and is_webmaster())
 {
+  check_pwg_token();
+
   $page['errors'] = $themes->perform_action($_GET['action'], $_GET['theme']);
 
   if (empty($page['errors']))
@@ -54,7 +61,7 @@ $tpl_themes = array();
 
 foreach ($themes->fs_themes as $theme_id => $fs_theme)
 {
-  if ($theme_id == 'default')
+  if ($theme_id == 'default' or $theme_id == 'standard_pages')
   {
     continue;
   }
@@ -146,22 +153,28 @@ function cmp($a, $b)
   if($a['STATE'] == $b['STATE'])
     return strcasecmp($a['NAME'], $b['NAME']); 
   else
-    return $s[$a['STATE']] >= $s[$b['STATE']]; 
+    return ($s[$a['STATE']] >= $s[$b['STATE']] ? 1 : -1);
 }
 usort($tpl_themes, 'cmp');
 
+$action_url = $base_url.'&amp;pwg_token='.get_pwg_token().'&amp;action=';
+
 $template->assign(
     array(
-      'activate_baseurl' => $base_url.'&amp;action=activate&amp;theme=',
-      'deactivate_baseurl' => $base_url.'&amp;action=deactivate&amp;theme=',
-      'set_default_baseurl' => $base_url.'&amp;action=set_default&amp;theme=',
-      'delete_baseurl' => $base_url.'&amp;action=delete&amp;theme=',
+      'activate_baseurl' => $action_url.'activate&amp;theme=',
+      'deactivate_baseurl' => $action_url.'deactivate&amp;theme=',
+      'set_default_baseurl' => $action_url.'set_default&amp;theme=',
+      'delete_baseurl' => $action_url.'delete&amp;theme=',
 
       'tpl_themes' => $tpl_themes,
     )
   );
 
 trigger_notify('loc_end_themes_installed');
+
+$template->assign('isWebmaster', (is_webmaster()) ? 1 : 0);
+$template->assign('ADMIN_PAGE_TITLE', l10n('Themes'));
+$template->assign('CONF_ENABLE_EXTENSIONS_INSTALL', $conf['enable_extensions_install']);
 
 $template->set_filenames(array('themes' => 'themes_installed.tpl'));
 $template->assign_var_from_handle('ADMIN_CONTENT', 'themes');

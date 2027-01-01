@@ -8,6 +8,8 @@
 
 if (!defined('PHPWG_ROOT_PATH')) die('Hacking attempt!');
 
+include_once(PHPWG_ROOT_PATH.'include/functions.inc.php');
+
 class updates
 {
   var $types = array();
@@ -65,19 +67,26 @@ class updates
    */
   function get_piwigo_new_versions()
   {
+    global $conf;
+
     $new_versions = array(
       'piwigo.org-checked' => false,
       'is_dev' => true,
       );
     
+    list($env, $build_version) = get_container_info();
     if (preg_match('/^(\d+\.\d+)\.(\d+)$/', PHPWG_VERSION))
     {
       $new_versions['is_dev'] = false;
-      $actual_branch = get_branch_from_version(PHPWG_VERSION);
-
+      $actual_branch = get_branch_from_version(('Official' === $env)
+        ? substr($build_version, 0, -1)
+        : PHPWG_VERSION
+      );
+      
       $url = PHPWG_URL.'/download/all_versions.php';
       $url.= '?rand='.md5(uniqid(rand(), true)); // Avoid server cache
-      $url.= '&show_requirements';
+      $url .= ('Official' === $env) ? '&docker' : '&show_requirements'; // Check docker version if in container
+      $url.= '&origin_hash='.sha1($conf['secret_key'].get_absolute_root_url());
 
       if (@fetchRemote($url, $result)
           and $all_versions = @explode("\n", $result)
@@ -85,36 +94,67 @@ class updates
       {
         $new_versions['piwigo.org-checked'] = true;
         $last_version = trim($all_versions[0]);
-        list($last_version_number, $last_version_php) = explode('/', trim($all_versions[0]));
-
-        if (version_compare(PHPWG_VERSION, $last_version_number, '<'))
+        if ('Official' === $env)
         {
-          $last_branch = get_branch_from_version($last_version_number);
-
-          if ($last_branch == $actual_branch)
+          // Check if build_version is lower than the latest version
+          if ($this->container_version_compare($build_version, $last_version) == '-1')
           {
-            $new_versions['minor'] = $last_version_number;
-            $new_versions['minor_php'] = $last_version_php;
-          }
-          else
-          {
-            $new_versions['major'] = $last_version_number;
-            $new_versions['major_php'] = $last_version_php;
-
-            // Check if new version exists in same branch
-            foreach ($all_versions as $version)
+            $last_branch = get_branch_from_version(substr($last_version, 0, -1));
+            if ($last_branch == $actual_branch)
             {
-              list($version_number, $version_php) = explode('/', trim($version));
-              $branch = get_branch_from_version($version_number);
-
-              if ($branch == $actual_branch)
+              $new_versions['minor'] = $last_version;
+            }
+            else
+            {
+              $new_versions['major'] = $last_version;
+              foreach ($all_versions as $version)
               {
-                if (version_compare(PHPWG_VERSION, $version_number, '<'))
+                $branch = get_branch_from_version(substr($version, 0, -1));
+                if ($branch == $actual_branch)
                 {
-                  $new_versions['minor'] = $version_number;
-                  $new_versions['minor_php'] = $version_php;
+                  if ($this->container_version_compare($build_version, $version) == '-1')
+                  {
+                    $new_versions['minor'] = $version;
+                  }
+                  break;
                 }
-                break;
+              }
+            }
+          }
+        }
+        else
+        {
+          list($last_version_number, $last_version_php) = explode('/', trim($all_versions[0]));
+
+          if (version_compare(PHPWG_VERSION, $last_version_number, '<'))
+          {
+            $last_branch = get_branch_from_version($last_version_number);
+
+            if ($last_branch == $actual_branch)
+            {
+              $new_versions['minor'] = $last_version_number;
+              $new_versions['minor_php'] = $last_version_php;
+            }
+            else
+            {
+              $new_versions['major'] = $last_version_number;
+              $new_versions['major_php'] = $last_version_php;
+
+              // Check if new version exists in same branch
+              foreach ($all_versions as $version)
+              {
+                list($version_number, $version_php) = explode('/', trim($version));
+                $branch = get_branch_from_version($version_number);
+
+                if ($branch == $actual_branch)
+                {
+                  if (version_compare(PHPWG_VERSION, $version_number, '<'))
+                  {
+                    $new_versions['minor'] = $version_number;
+                    $new_versions['minor_php'] = $version_php;
+                  }
+                  break;
+                }
               }
             }
           }
@@ -133,6 +173,11 @@ class updates
   function notify_piwigo_new_versions()
   {
     global $conf;
+
+    if (!pwg_is_dbconf_writeable())
+    {
+      return;
+    }
 
     $new_versions = $this->get_piwigo_new_versions();
     conf_update_param('update_notify_last_check', date('c'));
@@ -236,7 +281,7 @@ class updates
     // Retrieve PEM versions
     $versions_to_check = array();
     $url = PEM_URL . '/api/get_version_list.php';
-    if (fetchRemote($url, $result, $get_data) and $pem_versions = @unserialize($result))
+    if (fetchRemote($url, $result, $get_data) and $pem_versions = @unserialize($result, array('allowed_classes' => false)))
     {
       if (!preg_match('/^\d+\.\d+\.\d+$/', $version))
       {
@@ -288,7 +333,7 @@ class updates
 
     if (fetchRemote($url, $result, $get_data, $post_data))
     {
-      $pem_exts = @unserialize($result);
+      $pem_exts = @unserialize($result, array('allowed_classes' => false));
       if (!is_array($pem_exts))
       {
         return false;
@@ -460,15 +505,20 @@ class updates
 
     if ($check_current_version and !version_compare($upgrade_to, PHPWG_VERSION, '>'))
     {
+      // TODO why redirect to a plugin page? maybe a remaining code from when
+      // the update system was provided as a plugin?
       redirect(get_root_url().'admin.php?page=plugin-'.basename(dirname(__FILE__)));
     }
+
+    $obsolete_list = null;
 
     if ($step == 2)
     {
       $code = get_branch_from_version(PHPWG_VERSION).'.x_to_'.$upgrade_to;
       $dl_code = str_replace(array('.', '_'), '', $code);
       $remove_path = $code;
-      $obsolete_list = 'obsolete.list';
+      // no longer try to delete files on a minor upgrade
+      // $obsolete_list = 'obsolete.list';
     }
     else
     {
@@ -492,7 +542,7 @@ class updates
       {
         $chunk_num++;
         if (@fetchRemote(PHPWG_URL.'/download/dlcounter.php?code='.$dl_code.'&chunk_num='.$chunk_num, $result)
-          and $input = @unserialize($result))
+          and $input = @unserialize($result, array('allowed_classes' => false)))
         {
           if (0 == $input['remaining'])
           {
@@ -510,7 +560,8 @@ class updates
       if (@filesize($filename))
       {
         $zip = new PclZip($filename);
-        if ($result = $zip->extract(PCLZIP_OPT_PATH, PHPWG_ROOT_PATH,
+        if (is_safe_archive_content($zip->listContent())
+            and $result = $zip->extract(PCLZIP_OPT_PATH, PHPWG_ROOT_PATH,
                                     PCLZIP_OPT_REMOVE_PATH, $remove_path,
                                     PCLZIP_OPT_SET_CHMOD, 0755,
                                     PCLZIP_OPT_REPLACE_NEWER))
@@ -540,16 +591,33 @@ class updates
             }
           }
 
+          // even if some files failed, the others have been replaced on disk
+          invalidate_opcache_files($result);
+
           if (empty($error))
           {
-            self::process_obsolete_list($obsolete_list);
+            if (!empty($obsolete_list))
+            {
+              self::process_obsolete_list($obsolete_list);
+            }
+
             deltree(PHPWG_ROOT_PATH.$conf['data_location'].'update');
             invalidate_user_cache(true);
-            $template->delete_compiled_templates();
+            conf_update_param('piwigo_installed_version', $upgrade_to);
+            pwg_activity('system', ACTIVITY_SYSTEM_CORE, 'update', array('from_version'=>PHPWG_VERSION, 'to_version'=>$upgrade_to));
+
             if ($step == 2)
             {
+              // only delete compiled templates on minor update. Doing this on
+              // a major update might even encounter fatal error if Smarty
+              // changes. Anyway, a compiled template purge will be performed
+              // by upgrade.php
+              $template->delete_compiled_templates();
+              conf_delete_param('fs_quick_check_last_check');
+
               $page['infos'][] = l10n('Update Complete');
               $page['infos'][] = $upgrade_to;
+              $page['updated_version'] = $upgrade_to;
               $step = -1;
             }
             else
@@ -578,6 +646,27 @@ class updates
         $page['errors'][] = l10n('Piwigo cannot retrieve upgrade file from server');
       }
     }
+  }
+
+  // Compare version number with a letter suffix
+  // Similar to version_compare with "<" sign
+  function container_version_compare($v1,$v2)
+  {
+    // Split 16.2.0d into "16.2.0" as semantic_ver and "d" as sub_ver
+    $v1_semantic_ver = substr($v1, 0, -1);
+    $v1_sub_ver = substr($v1, -1);
+    $v2_semantic_ver = substr($v2, 0, -1);
+    $v2_sub_ver = substr($v2, -1);
+
+    $res = version_compare($v1_semantic_ver, $v2_semantic_ver);
+
+    // Return for any
+    if ($res === 0)
+    {
+      return strcmp($v1_sub_ver, $v2_sub_ver) < 0;
+    }
+
+    return $res;
   }
 }
 

@@ -65,6 +65,46 @@ function ws_tags_getAdminList($params, &$service)
 }
 
 /**
+ * Is there at least one unknown tag in the tags requested to
+ * pwg.tags.getImages?
+ *
+ * @since 17
+ * @param mixed[] $params
+ *    @option int[] tag_id (optional)
+ *    @option string[] tag_url_name (optional)
+ *    @option string[] tag_name (optional)
+ * @param int[] $found_tag_ids
+ * @return bool
+ */
+function ws_tags_has_unknown_tag($params, $found_tag_ids)
+{
+  if (count(array_diff($params['tag_id'], $found_tag_ids)) > 0)
+  {
+    return true;
+  }
+
+  // one query per name: the comparison depends on the collation (case,
+  // accents), only the database can do it
+  foreach ($params['tag_url_name'] as $url_name)
+  {
+    if (0 == count(find_tags(array(), array($url_name))))
+    {
+      return true;
+    }
+  }
+
+  foreach ($params['tag_name'] as $name)
+  {
+    if (0 == count(find_tags(array(), array(), array($name))))
+    {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+/**
  * API method
  * Returns a list of images for tags
  * @param mixed[] $params
@@ -75,6 +115,7 @@ function ws_tags_getAdminList($params, &$service)
  *    @option int per_page
  *    @option int page
  *    @option string order
+ *    @option string display
  */
 function ws_tags_getImages($params, &$service)
 {
@@ -83,11 +124,16 @@ function ws_tags_getImages($params, &$service)
   $tags_by_id = array();
   foreach ($tags as $tag)
   {
-    $tags['id'] = (int)$tag['id'];
-    $tags_by_id[ $tag['id'] ] = $tag;
+    $tags_by_id[ (int)$tag['id'] ] = $tag;
   }
   unset($tags);
   $tag_ids = array_keys($tags_by_id);
+
+  // no image can have all the requested tags if one of them does not exist
+  if ($params['tag_mode_and'] and ws_tags_has_unknown_tag($params, $tag_ids))
+  {
+    $tag_ids = array();
+  }
 
   $where_clauses = ws_std_image_sql_filter($params);
   if (!empty($where_clauses))
@@ -110,87 +156,85 @@ function ws_tags_getImages($params, &$service)
   $count_set = count($image_ids);
   $image_ids = array_slice($image_ids, $params['per_page']*$params['page'], $params['per_page'] );
 
-  $image_tag_map = array();
-  // build list of image ids with associated tags per image
-  if (!empty($image_ids) and !$params['tag_mode_and'])
-  {
-    $query = '
-SELECT image_id, GROUP_CONCAT(tag_id) AS tag_ids
-  FROM '. IMAGE_TAG_TABLE .'
-  WHERE tag_id IN ('. implode(',', $tag_ids) .')
-    AND image_id IN ('. implode(',', $image_ids) .')
-  GROUP BY image_id
-;';
-    $result = pwg_query($query);
-
-    while ($row = pwg_db_fetch_assoc($result))
-    {
-      $row['image_id'] = (int)$row['image_id'];
-      $image_tag_map[ $row['image_id'] ] = explode(',', $row['tag_ids']);
-    }
-  }
-
   $images = array();
   if (!empty($image_ids))
   {
-    $rank_of = array_flip($image_ids);
+    // "requested_tags" stands for the historical "tags" of this method: only
+    // the tags given in the parameters, not all the tags of the image
+    $display = ws_std_parse_image_display(
+      $params['display'],
+      array_merge(ws_std_get_image_basics_fields(), array('requested_tags'))
+      );
 
     $query = '
 SELECT *
   FROM '. IMAGES_TABLE .'
   WHERE id IN ('. implode(',',$image_ids) .')
 ;';
-    $result = pwg_query($query);
+    $row_of = query2array($query, 'id');
 
-    while ($row = pwg_db_fetch_assoc($result))
+    // keep the order of $image_ids
+    $rows = array();
+    foreach ($image_ids as $image_id)
     {
-      $image = array();
-      $image['rank'] = $rank_of[ $row['id'] ];
-
-      foreach (array('id', 'width', 'height', 'hit') as $k)
+      if (isset($row_of[$image_id]))
       {
-        if (isset($row[$k]))
-        {
-          $image[$k] = (int)$row[$k];
-        }
+        $rows[] = $row_of[$image_id];
       }
-      foreach (array('file', 'name', 'comment', 'date_creation', 'date_available') as $k)
-      {
-        $image[$k] = $row[$k];
-      }
-      $image = array_merge( $image, ws_std_get_urls($row) );
-
-      $image_tag_ids = ($params['tag_mode_and']) ? $tag_ids : $image_tag_map[$image['id']];
-      $image_tags = array();
-      foreach ($image_tag_ids as $tag_id)
-      {
-        $url = make_index_url(
-          array(
-            'section'=>'tags',
-            'tags'=> array($tags_by_id[$tag_id])
-            )
-          );
-        $page_url = make_picture_url(
-          array(
-            'section'=>'tags',
-            'tags'=> array($tags_by_id[$tag_id]),
-            'image_id' => $row['id'],
-            'image_file' => $row['file'],
-            )
-          );
-        $image_tags[] = array(
-          'id' => (int)$tag_id,
-          'url' => $url,
-          'page_url' => $page_url,
-          );
-      }
-
-      $image['tags'] = new PwgNamedArray($image_tags, 'tag', ws_std_get_tag_xml_attributes() );
-      $images[] = $image;
     }
 
-    usort($images, 'rank_compare');
-    unset($rank_of);
+    foreach (ws_std_build_images($rows, $display, __FUNCTION__) as $rank => $image)
+    {
+      $images[] = array_merge(array('rank' => $rank), $image);
+    }
+
+    // display=tags returns all the tags of each image, including the requested ones
+    if (isset($display['fields']['requested_tags']) and !isset($display['fields']['tags']))
+    {
+      $image_tag_map = array();
+      // build list of image ids with associated tags per image
+      if (!$params['tag_mode_and'])
+      {
+        $query = '
+SELECT image_id, GROUP_CONCAT(tag_id) AS tag_ids
+  FROM '. IMAGE_TAG_TABLE .'
+  WHERE tag_id IN ('. implode(',', $tag_ids) .')
+    AND image_id IN ('. implode(',', $image_ids) .')
+  GROUP BY image_id
+;';
+        $image_tag_map = query2array($query, 'image_id', 'tag_ids');
+      }
+
+      foreach ($images as $idx => $image)
+      {
+        $image_tag_ids = $params['tag_mode_and'] ? $tag_ids : explode(',', $image_tag_map[ $image['id'] ]);
+        $image_tags = array();
+        foreach ($image_tag_ids as $tag_id)
+        {
+          $url = make_index_url(
+            array(
+              'section'=>'tags',
+              'tags'=> array($tags_by_id[$tag_id])
+              )
+            );
+          $page_url = make_picture_url(
+            array(
+              'section'=>'tags',
+              'tags'=> array($tags_by_id[$tag_id]),
+              'image_id' => $image['id'],
+              'image_file' => $row_of[ $image['id'] ]['file'],
+              )
+            );
+          $image_tags[] = array(
+            'id' => (int)$tag_id,
+            'url' => $url,
+            'page_url' => $page_url,
+            );
+        }
+
+        $images[$idx]['tags'] = new PwgNamedArray($image_tags, 'tag', ws_std_get_tag_xml_attributes() );
+      }
+    }
   }
 
   return array(
@@ -286,7 +330,7 @@ function ws_tags_rename($params, &$service)
   }
 
   $tag_id = $params['tag_id'];
-  $tag_name = $params['new_name'];
+  $tag_name = strip_tags(stripslashes($params['new_name']));
 
   // does the tag exist ?
   $query = '
@@ -316,7 +360,7 @@ SELECT name
   else if (!empty($tag_name))
   {
     $update = array(
-      'name' => addslashes($tag_name),
+      'name' => pwg_db_real_escape_string($tag_name),
       'url_name' => trigger_change('render_tag_url', $tag_name),
     );
 
@@ -330,11 +374,20 @@ SELECT name
     array('id' => $tag_id)
     );
 
-  return array(
-    'id' => $tag_id,
-    'name' => addslashes($tag_name),
-    'url_name' => trigger_change('render_tag_url', $tag_name)
-  );
+  $query = '
+SELECT
+    id,
+    name,
+    url_name
+  FROM '.TAGS_TABLE.'
+  WHERE id = '.$tag_id.'
+;';
+
+  $tag = query2array($query)[0];
+  $tag['raw_name'] = $tag['name'];
+  $tag['name'] = trigger_change('render_tag_name', $tag['raw_name'], $tag);
+  $tag['alt_names'] = trigger_change('get_tag_alt_names', array(), $tag['raw_name']);
+  return $tag;
 }
 
 
@@ -493,6 +546,7 @@ SELECT image_id
 
   include_once(PHPWG_ROOT_PATH.'admin/include/functions.php');
 
+  trigger_notify('merge_tags', $params['destination_tag_id'], $merge_tag);
   delete_tags($merge_tag);
 
   $image_in_merged = array_merge($image_in_dest, $image_to_add);

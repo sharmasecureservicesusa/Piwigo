@@ -32,7 +32,15 @@ function get_root_url()
  */
 function get_absolute_root_url($with_scheme=true)
 {
+  global $conf;
   // TODO - add HERE the possibility to call PWG functions from external scripts
+
+  // Support X-Forwarded-Proto header for HTTPS detection in PHP
+  if (isset($_SERVER['HTTP_X_FORWARDED_PROTO']) and 'https' == $_SERVER['HTTP_X_FORWARDED_PROTO'])
+  {
+    $_SERVER['HTTPS'] = 'on';
+  }
+
   $url = '';
   if ($with_scheme)
   {
@@ -54,14 +62,29 @@ function get_absolute_root_url($with_scheme=true)
     else
     {
       $url .= $_SERVER['HTTP_HOST'];
-      if ( (!$is_https && $_SERVER['SERVER_PORT'] != 80)
-            ||($is_https && $_SERVER['SERVER_PORT'] != 443))
+
+      $url_port = null;
+
+      if ('none' == $conf['url_port'])
       {
-        $url_port = ':'.$_SERVER['SERVER_PORT'];
-        if (strrchr($url, ':') != $url_port)
+        // do nothing
+      }
+      elseif ('auto' == $conf['url_port'])
+      {
+        if ((!$is_https && $_SERVER['SERVER_PORT'] != 80) || ($is_https && $_SERVER['SERVER_PORT'] != 443))
         {
-          $url .= $url_port;
+          $url_port = ':'.$_SERVER['SERVER_PORT'];
         }
+      }
+      else
+      {
+        // we have a custom port
+        $url_port = ':'.$conf['url_port'];
+      }
+
+      if (!empty($url_port) and strrchr($url, ':') != $url_port)
+      {
+        $url .= $url_port;
       }
     }
   }
@@ -81,6 +104,11 @@ function add_url_params($url, $params, $arg_separator='&amp;' )
 {
   if ( !empty($params) )
   {
+    if (defined('IN_WS') and '&amp;' === $arg_separator)
+    {
+      $arg_separator = '&';
+    }
+
     assert( is_array($params) );
     $is_first = true;
     foreach($params as $param=>$val)
@@ -231,7 +259,7 @@ function make_picture_url($params)
       if ( isset($params['image_file']) )
       {
         $fname_wo_ext = get_filename_wo_extension($params['image_file']);
-        if ( ord($fname_wo_ext)>ord('9') or !preg_match('/^\d+(-|$)/', $fname_wo_ext) )
+        if ( ord($fname_wo_ext[0])>ord('9') or !preg_match('/^\d+(-|$)/', $fname_wo_ext) )
         {
           $url .= $fname_wo_ext;
           break;
@@ -299,6 +327,7 @@ function make_section_in_url($params)
     $section_of = array(
       'category' => 'categories',
       'tags'     => 'tags',
+      'people'   => 'people',
       'list'     => 'list',
       'search'   => 'search',
       );
@@ -401,6 +430,21 @@ function make_section_in_url($params)
 
       break;
     }
+    case 'people' :
+    {
+      $section_string.= '/people';
+
+      foreach ($params['people'] as $person)
+      {
+        $section_string.= '/'.$person['id'];
+        if (!empty($person['url_name']))
+        {
+          $section_string.= '-'.$person['url_name'];
+        }
+      }
+
+      break;
+    }
     case 'search' :
     {
       $section_string.= '/search/'.$params['search'];
@@ -437,7 +481,7 @@ function make_section_in_url($params)
 function parse_section_url( $tokens, &$next_token)
 {
   $page=array();
-  if (strncmp(@$tokens[$next_token], 'categor', 7)==0 )
+  if (isset($tokens[$next_token]) and strncmp($tokens[$next_token], 'categor', 7)==0 )
   {
     $page['section'] = 'categories';
     $next_token++;
@@ -595,6 +639,32 @@ function parse_section_url( $tokens, &$next_token)
       page_not_found(l10n('Requested tag does not exist'), get_root_url().'tags.php' );
     }
   }
+  elseif ( 'people' == @$tokens[$next_token] )
+  {
+    $page['section'] = 'people';
+    $page['people'] = array();
+
+    $next_token++;
+    $i = $next_token;
+
+    while (isset($tokens[$i]) and preg_match('/^(\d+)(?:-.*)?$/', $tokens[$i], $matches))
+    {
+      $person = get_person_by_id($matches[1]);
+      if (!can_see_people() or empty($person) or 'true' != $person['is_visible'])
+      {
+        page_not_found(l10n('Requested person does not exist'), get_root_url());
+      }
+
+      $page['people'][ $person['id'] ] = $person;
+      $i++;
+    }
+    $next_token = $i;
+
+    if (empty($page['people']))
+    {
+      bad_request('at least one person required');
+    }
+  }
   elseif ( 'favorites' == @$tokens[$next_token] )
   {
     $page['section'] = 'favorites';
@@ -625,10 +695,14 @@ function parse_section_url( $tokens, &$next_token)
     $page['section'] = 'search';
     $next_token++;
 
-    preg_match('/(\d+)/', @$tokens[$next_token], $matches);
+    preg_match('/^(psk-\d{8}-[a-zA-Z0-9]{10})$/', @$tokens[$next_token], $matches);
     if (!isset($matches[1]))
     {
-      bad_request('search identifier is missing');
+      preg_match('/(\d+)/', @$tokens[$next_token], $matches);
+      if (!isset($matches[1]))
+      {
+        bad_request('search identifier is missing');
+      }
     }
     $page['search'] = $matches[1];
     $next_token++;
@@ -686,6 +760,11 @@ function parse_well_known_params_url($tokens, &$i)
       array_shift($chronology_tokens);
       $page['chronology_style'] = $chronology_tokens[0];
 
+      if (!in_array($page['chronology_style'], array('monthly', 'weekly')))
+      {
+        fatal_error('bad chronology field (style)');
+      }
+
       array_shift($chronology_tokens);
       if ( count($chronology_tokens)>0 )
       {
@@ -696,6 +775,15 @@ function parse_well_known_params_url($tokens, &$i)
           array_shift($chronology_tokens);
         }
         $page['chronology_date'] = $chronology_tokens;
+
+        foreach ($page['chronology_date'] as $date_token)
+        {
+          // each date part must be an integer (number of the year, number of the month, number of the week or number of the day)
+          if (!preg_match('/^(\d+|any)$/', $date_token))
+          {
+            fatal_error('bad chronology field (date)');
+          }
+        }
       }
     }
     elseif (preg_match('/^start-(\d+)/', $tokens[$i], $matches))
@@ -878,6 +966,30 @@ function url_is_remote($url)
     return true;
   }
   return false;
+}
+
+/**
+ * List favorite image_ids of the current user.
+ * @since 13
+ */
+function get_user_favorites()
+{
+  global $user;
+
+  if (is_a_guest())
+  {
+    return array();
+  }
+
+  $query = '
+SELECT
+    image_id,
+    1 as fake_value
+  FROM '.FAVORITES_TABLE.'
+  WHERE user_id = '.$user['id'].'
+';
+
+  return query2array($query, 'image_id', 'fake_value');
 }
 
 ?>

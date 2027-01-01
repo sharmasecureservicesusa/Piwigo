@@ -84,30 +84,41 @@ jQuery(document).ready(function () {
     loadState.changeHTML($(".actionButtons button"), "<i class='icon-spin6 animate-spin'> </i>");
     loadState.changeAttribute($(".actionButtons button"), "style", "pointer-events: none");
     loadState.changeAttribute($(".actionButtons a"), "style", "pointer-events: none");
-    jQuery.ajax({
-      url: "ws.php?format=json&method=pwg.groups.add",
-      type: "POST",
-      data: "name=" + name + "&pwg_token=" + pwg_token,
-      success: function (raw_data) {
-        loadState.reverse();
-        data = jQuery.parseJSON(raw_data);
-        if (data.stat === "ok") {
-          $(".addGroupFormLabelAndInput input").val('');
-          group = data.result.groups[0];
-          groupBox = createGroup(group)
-          groupBox.prependTo(".groups")
-          setupGroupBox(groupBox);
-          updateBadge();
-        } else {
-          $("#addGroupForm .groupError").html(str_name_not_empty);
-          $("#addGroupForm .groupError").fadeIn();
-          $("#addGroupForm .groupError").delay(DELAY_FEEDBACK).fadeOut();
-        }
-      },
-      error: function (err) {
-        console.log(err);
-      },
-    });
+
+    if (name.replace(/\s/g, '').length != 0) {
+      jQuery.ajax({
+        url: "ws.php?format=json&method=pwg.groups.add",
+        type: "POST",
+        data: {
+          'name': name,
+          'pwg_token': pwg_token,
+        },
+        success: function (raw_data) {
+          loadState.reverse();
+          data = jQuery.parseJSON(raw_data);
+          if (data.stat === "ok") {
+            $(".addGroupFormLabelAndInput input").val('');
+            group = data.result.groups[0];
+            groupBox = createGroup(group);
+            $("#addGroupForm").after(groupBox);
+            setupGroupBox(groupBox);
+            updateBadge();
+          } else {
+            $("#addGroupForm .groupError").html(str_name_not_empty);
+            $("#addGroupForm .groupError").css('display','flex').fadeIn();
+            $("#addGroupForm .groupError").delay(DELAY_FEEDBACK).fadeOut();
+          }
+        },
+        error: function (err) {
+          console.log(err);
+        },
+      });     
+    } else {
+      loadState.reverse();
+      $("#addGroupForm .groupError").html(str_name_not_empty);
+      $("#addGroupForm .groupError").css('display','flex').fadeIn();
+      $("#addGroupForm .groupError").delay(DELAY_FEEDBACK).fadeOut();
+    }
   });
 });
 
@@ -123,6 +134,7 @@ var createGroup = function(group) {
   newgroup.find(".group_number_users").html(group.nb_users+" " + ((group.nb_users > 1)? str_members_default:str_member_default));
   newgroup.find(".group_name-editable").html(group.name);
   newgroup.find(".manage-permissions").attr("href", "admin.php?page=group_perm&group_id="+group.id)
+  newgroup.find(".group-activity").attr("href", "admin.php?page=user_activity&group="+group.id);
   hideAddGroupForm();
 
   //Setup the icon color
@@ -316,34 +328,42 @@ var renameGroup = function(id, newName) {
   loadState.changeHTML($("#group-" + id + " .group-rename .validate"), "<i class='animate-spin icon-spin6'></i>")
   loadState.removeClass($("#group-" + id + " .group-rename .validate"), "icon-ok")
   loadState.changeAttribute($("#group-" + id + " .group-rename span"), "style", "pointer-events: none");
-  jQuery.ajax({
-    url: "ws.php?format=json&method=pwg.groups.setInfo",
-    type: "POST",
-    data: "group_id=" + id + "&pwg_token=" + pwg_token + "&name="+newName,
-    success: function (raw_data) {
-      data = jQuery.parseJSON(raw_data);
-      loadState.reverse();
-      if (data.stat === "ok") {
-        newName = data.result.groups[0].name;
-        //Display message
-        $("#group-" + id).find(".groupMessage").html(str_renaming_done);
-        $("#group-" + id).find(".groupMessage").fadeIn();
-        $("#group-" + id).find(".groupMessage").delay(DELAY_FEEDBACK).fadeOut();
-        $("#group-" + id).find("#group_name").html(newName);
 
-        //Hide editable field
-        displayRenameForm(false, id);
-      } else {
-        //Display error message
-        $("#group-" + id).find(".groupError").html(str_name_taken);
-        $("#group-" + id).find(".groupError").fadeIn();
-        $("#group-" + id).find(".groupError").delay(DELAY_FEEDBACK).fadeOut();
-      }
-    },
-    error: function (err) {
-      console.log(err);
-    },
-  });
+  if (newName.replace(/\s/g, '').length != 0) {
+    jQuery.ajax({
+      url: "ws.php?format=json&method=pwg.groups.setInfo",
+      type: "POST",
+      data: "group_id=" + id + "&pwg_token=" + pwg_token + "&name="+newName,
+      success: function (raw_data) {
+        data = jQuery.parseJSON(raw_data);
+        loadState.reverse();
+        if (data.stat === "ok") {
+          newName = data.result.groups[0].name;
+          //Display message
+          $("#group-" + id).find(".groupMessage").html(str_renaming_done);
+          $("#group-" + id).find(".groupMessage").fadeIn();
+          $("#group-" + id).find(".groupMessage").delay(DELAY_FEEDBACK).fadeOut();
+          $("#group-" + id).find("#group_name").html(newName);
+  
+          //Hide editable field
+          displayRenameForm(false, id);
+        } else {
+          //Display error message
+          $("#group-" + id).find(".groupError").html(str_name_taken);
+          $("#group-" + id).find(".groupError").css('display','flex').fadeIn();
+          $("#group-" + id).find(".groupError").delay(DELAY_FEEDBACK).fadeOut();
+        }
+      },
+      error: function (err) {
+        console.log(err);
+      },
+    });
+  } else {
+    loadState.reverse();
+    $("#group-" + id).find(".groupError").html(str_name_not_empty);
+    $("#group-" + id).find(".groupError").css('display','flex').fadeIn();
+    $("#group-" + id).find(".groupError").delay(DELAY_FEEDBACK).fadeOut();
+  }
 }
 
 // Hide or display rename form
@@ -703,11 +723,11 @@ var usersInGroup = [];
 var maxOffsetUserCont = 322;
 
 var dissociateUserInfo = $("<div class='ValidationUserDissociated'>"
-  + "<p class='icon-ok'></p>"
+  + "<i class='icon-ok-circled'></i><p></p>"
   + "</div>").appendTo(".group-name-block").hide();
 
 var associateUserInfo = $("<div class='ValidationUserAssociated'>"
-+ "<p class='icon-ok'></p>"
++ "<i class='icon-ok-circled'></i><p></p>"
 + "</div>");
 
 // Setup the user research bar
@@ -901,7 +921,7 @@ $(".AddUserBlock button").on("click", function () {
           
           dissociateUserInfo.fadeOut()
           
-          $(".UsernameBlock:first").css("margin-right", "0px").css("border", "2px solid #c2f5c2");
+          $(".UsernameBlock:first").addClass('success_message');
           $(".UsernameBlock").slice(1).css("margin-right", "10px").css("border", "none");
           associateUserInfo.remove()
           associateUserInfo.insertAfter(userBlock);

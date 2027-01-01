@@ -59,6 +59,8 @@ if ( strncmp($page['root_path'], './', 2) == 0 )
   $page['root_path'] = substr($page['root_path'], 2);
 }
 
+$page['section_url'] = $rewritten;
+
 // deleting first "/" if displayed
 $tokens = explode('/', ltrim($rewritten, '/') );
 // $tokens = array(
@@ -355,6 +357,50 @@ else
       );
   }
 // +-----------------------------------------------------------------------+
+// |                           people section                              |
+// +-----------------------------------------------------------------------+
+  else if ($page['section'] == 'people')
+  {
+    $page['person_ids'] = array_keys($page['people']);
+
+    $query = '
+SELECT id
+  FROM '.IMAGES_TABLE.'
+    INNER JOIN '.IMAGE_CATEGORY_TABLE.' ON id = image_id
+  WHERE id IN (
+    SELECT image_id
+      FROM '.IMAGE_PERSON_TABLE.'
+      WHERE person_id IN ('.implode(',', $page['person_ids']).')
+      GROUP BY image_id
+      HAVING COUNT(DISTINCT person_id) = '.count($page['person_ids']).'
+  )
+'.get_sql_condition_FandF(
+      array(
+        'forbidden_categories' => 'category_id',
+        'visible_categories' => 'category_id',
+        'visible_images' => 'id'
+        ),
+      '  AND'
+      ).'
+  GROUP BY id
+  '.$conf['order_by'].'
+;';
+    $items = query2array($query, null, 'id');
+
+    if (count($items) == 0)
+    {
+      page_not_found(l10n('Requested person does not exist'), get_root_url());
+    }
+
+    $page = array_merge(
+      $page,
+      array(
+        'title' => '<a href="'.get_root_url().'people.php" title="'.l10n('display available people').'">'.l10n('People').'</a> ',
+        'items' => $items,
+        )
+      );
+  }
+// +-----------------------------------------------------------------------+
 // |                           search section                              |
 // +-----------------------------------------------------------------------+
   else if ($page['section'] == 'search')
@@ -362,10 +408,15 @@ else
     include_once( PHPWG_ROOT_PATH .'include/functions_search.inc.php' );
 
     $search_result = get_search_results($page['search'], @$page['super_order_by'] );
+
     //save the details of the query search
     if ( isset($search_result['qs']) )
     {
       $page['qsearch_details'] = $search_result['qs'];
+    }
+    else if (isset($search_result['search_details']))
+    {
+      $page['search_details'] = $search_result['search_details'];
     }
 
     $page = array_merge(
@@ -600,14 +651,29 @@ elseif ('tags'==$page['section'])
     $page['meta_robots']=array('noindex'=>1, 'nofollow'=>1);
   }
 }
+elseif ('people'==$page['section'])
+{
+  if ( count($page['person_ids'])>1 )
+  {
+    $page['meta_robots']=array('noindex'=>1, 'nofollow'=>1);
+  }
+}
 elseif ('recent_cats'==$page['section'])
 {
   $page['meta_robots']['noindex']=1;
 }
 elseif ('search'==$page['section'])
 {
-  $page['meta_robots']['nofollow']=1;
+  $page['meta_robots']=array('noindex'=>1, 'nofollow'=>1);
 }
+elseif ('categories' == $page['section'])
+{
+  if (isset($page['combined_categories']))
+  {
+    $page['meta_robots'] = array('noindex'=>1, 'nofollow'=>1);
+  }
+}
+
 if ( $filter['enabled'] )
 {
   $page['meta_robots']['noindex']=1;
@@ -646,6 +712,56 @@ if ( 'categories'==$page['section'] and isset($page['category']) and !isset($pag
     redirect( $redirect_url );
   }
   unset( $need_redirect, $page['hit_by'] );
+}
+
+array_push($page['body_classes'], 'section-'.$page['section']);
+$page['body_data']['section'] = $page['section'];
+
+
+if ('categories' == $page['section'] && isset($page['category']))
+{
+  array_push($page['body_classes'], 'category-'.$page['category']['id']);
+  $page['body_data']['category_id'] = $page['category']['id'];
+
+  if (isset($page['combined_categories']))
+  {
+    $page['body_data']['combined_category_ids'] = array();
+    foreach ($page['combined_categories'] as $combined_categories)
+    {
+      array_push($page['body_classes'],'category-'.$combined_categories['id']);
+      array_push($page['body_data']['combined_category_ids'], $combined_categories['id']);
+    }
+  }
+}
+elseif (isset($page['tags']))
+{
+  $page['body_data']['tag_ids'] = array();
+  foreach ($page['tags'] as $tag)
+  {
+    array_push($page['body_classes'], 'tag-'.$tag['id']);
+    array_push($page['body_data']['tag_ids'], $tag['id']);
+  }
+  
+}
+elseif (isset($page['people']))
+{
+  $page['body_data']['person_ids'] = array();
+  foreach ($page['people'] as $person)
+  {
+    array_push($page['body_classes'], 'person-'.$person['id']);
+    array_push($page['body_data']['person_ids'], $person['id']);
+  }
+}
+elseif (isset($page['search']))
+{
+  array_push($page['body_classes'], 'search-'.$page['search']);
+  $page['body_data']['search_id'] = $page['search'];
+}
+
+if (isset($page['image_id']))
+{
+  array_push($page['body_classes'], 'image-'.$page['image_id']);
+  $page['body_data']['image_id'] = $page['image_id'];
 }
 
 trigger_notify('loc_end_section_init');

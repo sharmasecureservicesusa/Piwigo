@@ -128,6 +128,7 @@ $all_tags = array();
 while ($tag = pwg_db_fetch_assoc($result))
 {
   $raw_name = $tag['name'];
+  $tag['raw_name'] = $raw_name;
   $tag['name'] = trigger_change('render_tag_name', $raw_name, $tag);
   $counter = intval(@$tag_counters[ $tag['id'] ]);
   if ($counter > 0) 
@@ -150,7 +151,8 @@ $template->assign(
     'first_tags' => array_slice($all_tags, 0, $per_page),
     'data' => $all_tags,
     'total' => count($all_tags),
-    'per_page' => $per_page
+    'per_page' => $per_page,
+    'ADMIN_PAGE_TITLE' => l10n('Tags'),
     )
   );
 

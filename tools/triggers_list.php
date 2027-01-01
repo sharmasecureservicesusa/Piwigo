@@ -102,6 +102,54 @@ array(
   'files' => array('admin\include\functions.inc.php (delete_tags)')
 ),
 array(
+  'name' => 'merge_tags',
+  'type' => 'trigger_notify',
+  'vars' => array('array', 'destination_tag_id', 'array', 'merge_tag'),
+  'files' => array('admin\include\ws_functions/pwg.tags.php (merge_tags)')
+),
+array(
+  'name' => 'create_person',
+  'type' => 'trigger_notify',
+  'vars' => array('int', 'person_id'),
+  'files' => array('include\functions_people.inc.php (create_person)'),
+  'infos' => 'New in 17',
+),
+array(
+  'name' => 'edit_person',
+  'type' => 'trigger_notify',
+  'vars' => array('array', 'person', 'array', 'person_before_edit'),
+  'files' => array('include\functions_people.inc.php (edit_person)'),
+  'infos' => 'New in 17',
+),
+array(
+  'name' => 'delete_people',
+  'type' => 'trigger_notify',
+  'vars' => array('array', 'people_ids'),
+  'files' => array('include\functions_people.inc.php (delete_people)'),
+  'infos' => 'New in 17',
+),
+array(
+  'name' => 'merge_people',
+  'type' => 'trigger_notify',
+  'vars' => array('int', 'destination_person_id', 'array', 'merged_person_ids', 'array', 'deleted_image_person_ids'),
+  'files' => array('include\functions_people.inc.php (merge_people)'),
+  'infos' => 'New in 17',
+),
+array(
+  'name' => 'associate_person_to_image',
+  'type' => 'trigger_notify',
+  'vars' => array('array', 'image_person', 'bool', 'created'),
+  'files' => array('include\functions_people.inc.php (associate_person_to_image)'),
+  'infos' => 'New in 17',
+),
+array(
+  'name' => 'dissociate_person_from_image',
+  'type' => 'trigger_notify',
+  'vars' => array('array', 'image_person'),
+  'files' => array('include\functions_people.inc.php (dissociate_person_from_image)'),
+  'infos' => 'New in 17',
+),
+array(
   'name' => 'delete_user',
   'type' => 'trigger_notify',
   'vars' => array('int', 'user_id'),
@@ -222,6 +270,18 @@ array(
   'type' => 'trigger_change',
   'vars' => array('array', 'themes'),
   'files' => array('include\functions.inc.php (get_pwg_themes)'),
+),
+array(
+  'name' => 'get_search_allwords_fields',
+  'type' => 'trigger_change',
+  'vars' => array('array', 'fields'),
+  'files' => array('include\functions_search.inc.php (get_search_allwords_extra_fields)'),
+),
+array(
+  'name' => 'get_setup_steps',
+  'type' => 'trigger_change',
+  'vars' => array('array', 'steps'),
+  'files' => array('install/install_extra.php'),
 ),
 array(
   'name' => 'get_thumbnail_title',
@@ -467,6 +527,20 @@ array(
   'vars' => array('array', 'image_infos'),
   'files' => array('admin\include\functions_upload.inc.php (add_uploaded_file)'),
   'infos' => 'New in 2.11',
+),
+array(
+  'name' => 'empty_lounge',
+  'type' => 'trigger_notify',
+  'vars' => array('array', 'rows'),
+  'files' => array('admin\include\functions.php (empty_lounge)'),
+  'infos' => 'New in 12',
+),
+array(
+  'name' => 'ws_images_uploadCompleted',
+  'type' => 'trigger_notify',
+  'vars' => array('array', 'upload_data'),
+  'files' => array('include\ws_functions\pwg.images.php (ws_images_uploadCompleted)'),
+  'infos' => 'New in 12',
 ),
 array(
   'name' => 'loc_end_password',
@@ -739,7 +813,7 @@ array(
 array(
   'name' => 'render_element_name',
   'type' => 'trigger_change',
-  'vars' => array('string', 'element_name'),
+  'vars' => array('string', 'element_name', 'array', 'info'),
   'files' => array('include\functions_html.inc.php (render_element_name)'),
 ),
 array(
@@ -771,6 +845,41 @@ array(
   'type' => 'trigger_change',
   'vars' => array('string', 'tag_name'),
   'files' => array('admin\include\functions.php (tag_id_from_tag_name, create_tag)', 'admin\tags.php'),
+),
+array(
+  'name' => 'loc_end_picture_people',
+  'type' => 'trigger_notify',
+  'vars' => array(),
+  'files' => array('admin\picture_people.php'),
+  'infos' => 'New in 17',
+),
+array(
+  'name' => 'loc_end_admin_people',
+  'type' => 'trigger_notify',
+  'vars' => array(),
+  'files' => array('admin\people.php'),
+  'infos' => 'New in 17',
+),
+array(
+  'name' => 'loc_begin_people',
+  'type' => 'trigger_notify',
+  'vars' => array(),
+  'files' => array('people.php'),
+  'infos' => 'New in 17',
+),
+array(
+  'name' => 'loc_end_people',
+  'type' => 'trigger_notify',
+  'vars' => array(),
+  'files' => array('people.php'),
+  'infos' => 'New in 17',
+),
+array(
+  'name' => 'render_person_url',
+  'type' => 'trigger_change',
+  'vars' => array('string', 'person_name'),
+  'files' => array('include\functions_people.inc.php (create_person, edit_person)'),
+  'infos' => 'New in 17',
 ),
 array(
   'name' => 'save_profile_from_post',
@@ -843,6 +952,13 @@ array(
   'infos' => '$comment_id is and int or an array of int',
 ),
 array(
+  'name' => 'userprefs_is_valid_param',
+  'type' => 'trigger_change',
+  'vars' => array('bool', 'is_valid', 'string', 'param', 'mixed', 'value'),
+  'files' => array('include\functions_user.inc.php (userprefs_is_valid_param)'),
+  'infos' => 'New in 16.5. Return false to reject the value of a user preferences parameter.',
+),
+array(
   'name' => 'user_init',
   'type' => 'trigger_notify',
   'vars' => array('array', 'user'),
@@ -853,6 +969,13 @@ array(
   'type' => 'trigger_notify',
   'vars' => array('object', 'this'),
   'files' => array('include\ws_core.inc.php (PwgServer::run)'),
+),
+array(
+  'name' => 'ws_admin_global_search',
+  'type' => 'trigger_change',
+  'vars' => array('array', 'groups', 'string', 'search', 'int', 'per_page', 'string', 'type'),
+  'files' => array('include\ws_functions\pwg.admin.php (ws_admin_globalSearch)'),
+  'infos' => 'New in 17. Each group is an array with id, label, total and items (id, label, sub, url). $type is null for the overview, or the only group requested.',
 ),
 array(
   'name' => 'ws_invoke_allowed',
@@ -886,20 +1009,6 @@ array(
   'type' => 'trigger_notify',
   'vars' => array('Template', 'template', 'Combinable', '$combinable', 'FileCombiner', '$combiner'),
   'files' => array('include\template.class.php (FileCombiner::process_combinable)'),
-  'infos' => 'New in 2.6.',
-),
-array(
-  'name' => 'user_list_columns',
-  'type' => 'trigger_change',
-  'vars' => array('string[]', 'aColumns'),
-  'files' => array('admin\user_list_backend.php'),
-  'infos' => 'New in 2.6.',
-),
-array(
-  'name' => 'after_render_user_list',
-  'type' => 'trigger_change',
-  'vars' => array('array', 'output'),
-  'files' => array('admin\user_list_backend.php'),
   'infos' => 'New in 2.6.',
 ),
 array(

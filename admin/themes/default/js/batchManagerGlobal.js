@@ -1,73 +1,3 @@
-
-/* ********** Filters*/
-function filter_enable(filter) {
-	/* show the filter*/
-	$("#"+filter).show();
-
-	/* check the checkbox to declare we use this filter */
-	$("input[type=checkbox][name="+filter+"_use]").prop("checked", true);
-
-	/* forbid to select this filter in the addFilter list */
-  $("#addFilter").find("a[data-value="+filter+"]").addClass("disabled", "disabled");
-  
-  /* hide the no filter message */
-  $('.noFilter').hide();
-  $('.addFilter-button').removeClass('highlight');
-}
-
-function filter_disable(filter) {
-	/* hide the filter line */
-	$("#"+filter).hide();
-
-	/* uncheck the checkbox to declare we do not use this filter */
-	$("input[name="+filter+"_use]").prop("checked", false);
-
-	/* give the possibility to show it again */
-  $("#addFilter").find("a[data-value="+filter+"]").removeClass("disabled");
-  
-  /* show the no filter message if no filter selected */
-  if ($('#filterList li:visible').length == 0) {
-    $('.noFilter').show();
-    $('.addFilter-button').addClass('highlight');
-  }
-  
-}
-
-$(".removeFilter").addClass("icon-cancel-circled");
-
-$(".removeFilter").click(function () {
-	var filter = $(this).parent('li').attr("id");
-	filter_disable(filter);
-
-	return false;
-});
-
-$("#addFilter a").on('click', function () {
-	var filter = $(this).attr("data-value");
-	filter_enable(filter);
-});
-
-$("#removeFilters").click(function() {
-	$("#filterList li").each(function() {
-		var filter = $(this).attr("id");
-		filter_disable(filter);
-	});
-	return false;
-});
-
-$('[data-slider=widths]').pwgDoubleSlider(sliders.widths);
-$('[data-slider=heights]').pwgDoubleSlider(sliders.heights);
-$('[data-slider=ratios]').pwgDoubleSlider(sliders.ratios);
-$('[data-slider=filesizes]').pwgDoubleSlider(sliders.filesizes);
-
-
-$(document).mouseup(function (e) {
-  e.stopPropagation();
-  if (!$(event.target).hasClass('addFilter-button')) {
-    $('.addFilter-dropdown').slideUp();
-  }
-});
-
 /* ********** Thumbs */
 
 /* Shift-click: select all photos between the click and the shift+click */
@@ -112,7 +42,102 @@ jQuery(document).ready(function() {
 		});
 	}
 	$('ul.thumbnails').enableShiftClick();
+
+  const ab_action = new AlbumSelector({
+    adminMode: true,
+    selectAlbum: select_album_action,
+    removeSelectedAlbum: remove_album_action,
+  });
+
+  $('#associate_as').on('click', function () {
+    ab_action.open();
+  });
+
+  $('.selected-associate-action').on('click', (e) => {
+    if (e.target.classList.contains("remove-associate")) {
+      ab_action.remove_selected_album($(e.target).attr('id'));
+    }
+  });
+
+  const ab_multi_fields = new AlbumSelector({
+    adminMode: true,
+    selectAlbum: select_multi_fields_album,
+    removeSelectedAlbum: remove_multi_fields_album,
+  });
+
+  $('#multi_fields_select_album').on('click', function () {
+    ab_multi_fields.open();
+  });
+
+  $('.multi-fields-selected-albums').on('click', (e) => {
+    if (e.target.classList.contains("remove-associate")) {
+      ab_multi_fields.remove_selected_album($(e.target).attr('id'));
+    }
+  });
+
 });
+
+/* ********** Album Selector */
+function select_album_action({ album, addSelectedAlbum, getSelectedAlbum }) {
+  $('#associate_as p').html(str_add_alb_associate);
+  $(".selected-associate-action").append(
+    `<div class="selected-associate-item">
+      <span>${album.name}</span><span id="${album.id}" class="remove-associate icon-cancel-circled"></span>
+      <input type="hidden" id="associate_input_${album.id}" name="associate[]" value="${album.id}">
+    </div>`
+  );
+  addSelectedAlbum();
+}
+
+function remove_album_action({ id_album, getSelectedAlbum }) {
+  $('.selected-associate-item').find(`#${id_album}`).parent().remove();
+  const selected = getSelectedAlbum();
+  if (!selected.length) {
+    $('#associate_as p').html(str_select_alb_associate);
+  }
+}
+
+function select_multi_fields_album({ album, addSelectedAlbum }) {
+  $('#multi_fields_select_album p').html(str_add_alb_associate);
+  $('.multi-fields-selected-albums').append(
+    `<div class="selected-associate-item">
+      <span>${album.name}</span><span id="${album.id}" class="remove-associate icon-cancel-circled"></span>
+      <input type="hidden" name="mf_albums[]" value="${album.id}">
+    </div>`
+  );
+  hideError("form");
+  update_multi_fields_album_button();
+  addSelectedAlbum();
+}
+
+function remove_multi_fields_album({ id_album, getSelectedAlbum }) {
+  $('.multi-fields-selected-albums').find(`#${id_album}`).parent().remove();
+  const selected = getSelectedAlbum();
+  if (!selected.length) {
+    $('#multi_fields_select_album p').html(str_select_alb_associate);
+  }
+  if (selected.length) {
+    hideError("form");
+  }
+  update_multi_fields_album_button();
+}
+
+function update_multi_fields_album_button() {
+  const hasSelectedAlbums = $('.multi-fields-selected-albums').children().length > 0;
+  $('#multi_fields_select_album')
+    .toggleClass('head-button-2', !hasSelectedAlbums)
+    .toggleClass('head-button-1', hasSelectedAlbums);
+}
+
+function displayError(error, text) {
+  var $error = $("[data-error='" + error + "']");
+  $error.text(text).css("visibility", "visible");
+}
+
+function hideError(error) {
+  $("[data-error='" + error + "']").css("visibility", "hidden");
+}
+
 
 jQuery("a.preview-box").colorbox( {photo: true} );
 
@@ -130,7 +155,115 @@ jQuery('[data-datepicker]').pwgDatepicker({
 	cancelButton: lang.Cancel
 });
 
-jQuery('[data-add-album]').pwgAddAlbum();
+jQuery(function() {
+	jQuery('[data-add-album]').pwgAddAlbum();
+});
+
+jQuery(function() {
+  $("#action_multi_fields .mf-row").each(function() {
+    var $row = $(this);
+    var $toggle = $row.find(".switch input");
+    var $mode = $row.find(".mf-modes input[type=radio]");
+    var $content = $row.find(".mf-content");
+    var $tagSelect = $content.find("select[name='mf_tags[]']");
+    var tagsMode = null;
+    var selectizeCreate;
+
+    function switchTagsList(mode) {
+      var selectize = $tagSelect[0] && $tagSelect[0].selectize;
+      if (!selectize) return;
+
+      if (selectizeCreate === undefined) {
+        selectizeCreate = selectize.settings.create;
+      }
+
+      var isRemove = (mode === "remove");
+      if (tagsMode === isRemove) return;
+      tagsMode = isRemove;
+
+      selectize.clear(true);
+
+      if (isRemove) {
+        if (!selectize._allOptions) {
+          selectize._allOptions = $.extend(true, {}, selectize.options);
+        }
+        selectize.clearOptions();
+        selectize.settings.create = false;
+        var delTagsSelectize = $("select[name='del_tags[]']")[0];
+        var removeOptions = delTagsSelectize && delTagsSelectize.selectize
+          ? delTagsSelectize.selectize.options
+          : {};
+        $.each(removeOptions, function (id, tag) {
+          selectize.addOption(tag);
+        });
+      } else {
+        if (selectize._allOptions) {
+          selectize.clearOptions();
+          $.each(selectize._allOptions, function (id, opt) {
+            selectize.addOption(opt);
+          });
+        }
+        selectize.settings.create = selectizeCreate;
+      }
+      selectize.refreshOptions(false);
+    }
+
+    function resetRow() {
+      $content.find("input[type=text], textarea").val("");
+      $row.find(".multi-fields-selected-albums").empty();
+      update_multi_fields_album_button();
+
+      $content.find("select").each(function() {
+        if (this.selectize) {
+          this.selectize.clear();
+        } else {
+          $(this).val(null);
+        }
+      });
+
+      $mode.each(function() {
+        this.checked = this.defaultChecked;
+      });
+      tagsMode = null;
+      switchTagsList($mode.filter(":checked").val());
+    }
+
+    function refresh() {
+      var on = $toggle.is(":checked");
+      var mode = $mode.filter(":checked").val();
+      $row.toggleClass("mf-active", on);
+      $row.find(".mf-modes").toggle(on);
+      $content.toggle(on && mode !== "empty");
+      if ($row.data("field") === "tags") {
+        switchTagsList(mode);
+      }
+    }
+
+    $toggle.on("change", function() {
+      hideError("form");
+      if (!this.checked) {
+        resetRow();
+      }
+      refresh();
+    });
+
+    $mode.on("change", function() {
+      if ($row.data("field") === "tags" && $(this).val() === "empty") {
+        hideError("form");
+      }
+      refresh();
+    });
+
+    $tagSelect.on("change", function() {
+      var selectedTags = $(this).val();
+      if (selectedTags && selectedTags.length) {
+        hideError("form");
+      }
+    });
+
+    refresh();
+  });
+});
 
 $("input[name=remove_author]").click(function () {
 	if ($(this).is(':checked')) {
@@ -256,13 +389,54 @@ function selectDelDerivNone() {
 	$('#action_delete_derivatives input[name="del_derivatives_type[]"]').prop("checked", false).trigger("change");
 }
 
+// Trigger action click on pressing enter and if the value of applyAction is not equal to -1
+$(window).on('keypress', function(e) {
+  const selected = $("select[name='selectAction']").val();
+  const haveTextarea = $(`#action_${selected} textarea`).length;
+  const haveAlbumSelector = $('#addLinkedAlbum').is(':visible');
+  
+  if (e.key === "Enter" && selected != -1 && !haveTextarea && !haveAlbumSelector) {
+    e.preventDefault();
+    $('#applyAction').trigger('click');
+  }
+});
+
 /* sync metadatas or delete photos by blocks, with progress bar */
 jQuery('#applyAction').click(function(e) {
   if (typeof(elements) != "undefined") {
     return true;
   }
 
-  if (jQuery('[name="selectAction"]').val() == 'metadata') {
+  var action = jQuery('[name="selectAction"]').val();
+  if (action == 'multi_fields') {
+    var $enabledFields = jQuery('input[name="mf_enable[]"]:checked');
+    var $tagsField = jQuery('input[name="mf_enable[]"][value="tags"]');
+    var tagsMode = jQuery('input[name="mf_tags_mode"]:checked').val();
+
+    if (!$enabledFields.length) {
+      displayError("form", lang.selectField);
+      e.preventDefault();
+      return false;
+    }
+    if (jQuery('input[name="mf_enable[]"][value="albums"]').is(':checked')
+      && !jQuery('input[name="mf_albums[]"]').length) {
+      displayError("form", str_select_album);
+      e.preventDefault();
+      return false;
+    }
+    var selectedTags = jQuery('select[name="mf_tags[]"]').val();
+    if ($tagsField.is(':checked')
+      && tagsMode !== 'empty'
+      && (!selectedTags || !selectedTags.length)) {
+      displayError("form", str_select_tag);
+      e.preventDefault();
+      return false;
+    }
+  }
+  hideError("form");
+
+  if (action == 'metadata') {
+    e.preventDefault();
     e.stopPropagation();
     jQuery('.bulkAction').hide();
     jQuery('#regenerationText').html(lang.syncProgressMessage);
@@ -276,6 +450,12 @@ jQuery('#applyAction').click(function(e) {
         elements.push(jQuery(this).val());
       });
     }
+
+    var queuedManager = jQuery.manageAjax.create('queued', {
+      queue: true,
+      cacheResponse: false,
+      maxRequests: 1
+    });
 
     progressBar_max = elements.length;
     var todo = 0;
@@ -298,13 +478,13 @@ jQuery('#applyAction').click(function(e) {
 
       (function(ids) {
         var thisBatchSize = ids.length;
-        jQuery.ajax({
+        queuedManager.add({
           url: "ws.php?format=json&method=pwg.images.syncMetadata",
           type:"POST",
           dataType: "json",
           data: {
             pwg_token: jQuery("input[name=pwg_token]").val(),
-            image_id: ids
+            image_id: ids.join(',')
           },
           success: function(data) {
             todo += thisBatchSize;
@@ -329,7 +509,10 @@ jQuery('#applyAction').click(function(e) {
 
   if (jQuery('[name="selectAction"]').val() == 'delete') {
     if (!jQuery("#confirmDel input[name=confirm_deletion]").is(':checked')) {
-      jQuery("#confirmDel span.errors").css("visibility", "visible");
+      displayError(
+        "form",
+        lang.confirmDeletion
+      );
       return false;
     }
     e.stopPropagation();
@@ -433,7 +616,7 @@ function progress_bar(val, max, success) {
 }
 
 jQuery("#confirmDel input[name=confirm_deletion]").change(function() {
-  jQuery("#confirmDel span.errors").css("visiblity", "hidden");
+  hideError("form");
 });
 
 jQuery('#sync_md5sum').click(function(e) {
@@ -509,6 +692,11 @@ function delete_orphans_block(blockSize) {
       block_size: blockSize
     },
     success:function(data) {
+      if ('ok' != data.stat) {
+        display_orphans_deletion_error(data.message);
+        return;
+      }
+
       jQuery('#orphans_to_delete').html(data.result.nb_orphans);
 
       var percent_remaining = Number(
@@ -517,7 +705,11 @@ function delete_orphans_block(blockSize) {
       var percent_done = 100 - percent_remaining;
       jQuery('#orphans_deleted').html(percent_done);
 
-      if (data.result.nb_orphans > 0) {
+      if (data.result.nb_orphans > 0 && 0 == data.result.nb_deleted) {
+        // a file can't be deleted, the next call would fail the same way
+        display_orphans_deletion_error(lang.noPhotoDeleted);
+      }
+      else if (data.result.nb_orphans > 0) {
         delete_orphans_block();
       }
       else {
@@ -530,8 +722,18 @@ function delete_orphans_block(blockSize) {
       }
     },
     error:function(XMLHttpRequest) {
-      jQuery('#orphans_deletion').hide();
-      jQuery('#orphans_deletion_error').show().html('error '+XMLHttpRequest.status+' : '+XMLHttpRequest.statusText);
+      // HTTP code 200 means the answer is not valid JSON, because of a PHP
+      // warning for example
+      display_orphans_deletion_error(
+        200 == XMLHttpRequest.status
+        ? lang.errorOccurred
+        : 'error '+XMLHttpRequest.status+' : '+XMLHttpRequest.statusText
+      );
     }
   });
+}
+
+function display_orphans_deletion_error(message) {
+  jQuery('#orphans_deletion').hide();
+  jQuery('#orphans_deletion_error').text(message).show();
 }

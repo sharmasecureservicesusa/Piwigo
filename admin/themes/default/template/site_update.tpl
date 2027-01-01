@@ -9,8 +9,8 @@ $('#syncFiles label').click(function () {
 
 {/footer_script}
 
-<div class="titrePage">
-  <h2>{'Synchronize'|@translate}<a href="{$SITE_URL}"><span class="badge-number">{$SITE_URL}</span></a></h2>
+<div class="selectedAlbum site-url-path">
+  <span class="icon-folder-open selectedAlbum-first">{$SITE_URL}</span>
 </div>
 
 {if isset($update_result)}
@@ -113,8 +113,31 @@ $('#syncFiles label').click(function () {
     </ul>
   </fieldset>
 
-  <p class="bottomButtons syncBtn">
-    <input class="buttonGradient" type="submit" value="{'Synchronize'|@translate}" name="submit">
-  </p>
+  <div class="savebar-footer">
+    <div class="savebar-footer-start">
+
+    </div>
+    <div class="savebar-footer-end">
+
+{if isset($save_success)}
+      <div class="savebar-footer-block">
+        <div class="badge info-message">
+          <i class="icon-ok-circled"></i>{$save_success}
+        </div>
+      </div>
+{/if}
+{if isset($save_error)}
+      <div class="savebar-footer-block">
+        <div class="badge info-warning">
+          <i class="icon-warning-circled"></i>{$save_error}
+        </div>
+      </div>
+{/if}
+    
+      <div class="savebar-footer-block">
+        <button class="buttonLike"  type="submit" name="submit"><i class="icon-exchange"></i> {'Synchronize'|@translate}</button>
+      </div>
+  </div>
+
 </form>
 {/if}{*isset $introduction*}

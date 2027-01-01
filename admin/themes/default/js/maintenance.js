@@ -1,20 +1,20 @@
 function displayResponse(domElem, values, mDivs,  mValues) {
 
     for (let index = 0; index < domElem.length; index++) {
-        domElem[index].html(values[index] + " Mo")
+        domElem[index].html(unit_MB.replace("%s",values[index]))
     }
 
     for (let index = 0; index < mDivs.length; index++) {
         mDivName = mDivs[index].getAttribute("name");
-        mDivs[index].title = mValues[mDivName] + " Mo";
+        mDivs[index].title = unit_MB.replace("%s", mValues[mDivName])
     }
 
     $(".cache-lastCalculated-value").html(no_time_elapsed);
 }
 
 $(document).ready(function () {
-    $(".refresh-cache-size").on("click", function test () {
-        $(this).children("span").addClass("spin6").removeClass("icon-arrows-cw")
+    $(".refresh-cache-size").on("click", function () {
+        $(this).find(".refresh-icon").addClass("animate-spin");
 
         return new Promise((res, rej) => {
             jQuery.ajax({
@@ -43,7 +43,7 @@ $(document).ready(function () {
 
                         displayResponse(domElemToRefresh , domElemValues, multipleSizes,  multipleSizesValues);
 
-                        $(this).children("span").addClass("icon-arrows-cw").removeClass("spin6");
+                        $(".animate-spin").removeClass("animate-spin");
 
                     } else {
                         rej(data);

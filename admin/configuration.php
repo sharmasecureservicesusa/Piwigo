@@ -11,6 +11,11 @@ if( !defined("PHPWG_ROOT_PATH") )
   die ("Hacking attempt!");
 }
 
+if (!is_webmaster())
+{
+  $page['warnings'][] = str_replace('%s', l10n('user_status_webmaster'), l10n('%s status is required to edit parameters.'));
+}
+
 include_once(PHPWG_ROOT_PATH.'admin/include/functions.php');
 include_once(PHPWG_ROOT_PATH.'admin/include/functions_upload.inc.php');
 include_once(PHPWG_ROOT_PATH.'admin/include/tabsheet.class.php');
@@ -38,13 +43,13 @@ $main_checkboxes = array(
     'obligatory_user_mail_address',
     'rate',
     'rate_anonymous',
-    'email_admin_on_new_user',
     'allow_user_customization',
     'log',
     'history_admin',
     'history_guest',
     'show_mobile_app_banner_in_gallery',
     'show_mobile_app_banner_in_admin',
+    'upload_detect_duplicate',
    );
 
 $sizes_checkboxes = array(
@@ -68,6 +73,8 @@ $comments_checkboxes = array(
 
 $display_checkboxes = array(
     'menubar_filter_icon',
+    'index_search_in_set_button',
+    'index_search_in_set_action',
     'index_sort_order_input',
     'index_flat_icon',
     'index_posted_date_icon',
@@ -99,11 +106,18 @@ $display_info_checkboxes = array(
     'file',
     'filesize',
     'tags',
+    'people',
     'categories',
     'visits',
     'rating_score',
-    'privacy_level',
   );
+
+if (!isset($conf['filters_views']))
+{
+  conf_update_param('filters_views', $conf['default_filters_views'], true);
+}
+
+$filters_names_checkboxes = array_values(array_diff(array_keys(safe_unserialize($conf['filters_views'])), array('last_filters_conf')));
 
 // image order management
 $sort_fields = array(
@@ -122,7 +136,7 @@ $sort_fields = array(
   'hit ASC'             => l10n('Visits, low &rarr; high'),
   'id ASC'              => l10n('Numeric identifier, 1 &rarr; 9'),
   'id DESC'             => l10n('Numeric identifier, 9 &rarr; 1'),
-  'rank ASC'            => l10n('Manual sort order'),
+  '`rank` ASC'          => l10n('Manual sort order'),
   );
 
 $comments_order = array(
@@ -173,7 +187,7 @@ if (isset($_POST['submit']))
             $order_by = $order_by_inside_category = array_slice($_POST['order_by'], 0, ceil(count($sort_fields)/2));
 
             // there is no rank outside categories
-            if ( ($i = array_search('rank ASC', $order_by)) !== false)
+            if ( ($i = array_search('`rank` ASC', $order_by)) !== false)
             {
               unset($order_by[$i]);
             }
@@ -193,6 +207,51 @@ if (isset($_POST['submit']))
           $page['errors'][] = l10n('No order field selected');
         }
       }
+
+      if (empty($_POST['email_admin_on_new_user']))
+      {
+        $_POST['email_admin_on_new_user'] = 'none';
+      }
+      elseif ('all' == $_POST['email_admin_on_new_user_filter'])
+      {
+        $_POST['email_admin_on_new_user'] = 'all';
+      }
+      else
+      {
+        if (empty($_POST['email_admin_on_new_user_filter_group']))
+        {
+          $_POST['email_admin_on_new_user'] = 'all';
+        }
+        else
+        {
+          $_POST['email_admin_on_new_user'] = 'group:'.$_POST['email_admin_on_new_user_filter_group'];
+        }
+      }
+
+      if (empty($_POST['people_access_enabled']))
+      {
+        $_POST['people_access'] = 'nobody';
+      }
+      elseif (!isset($_POST['people_access']) or !in_array($_POST['people_access'], array('everybody', 'registered-users', 'groups'), true))
+      {
+        $_POST['people_access'] = 'registered-users';
+      }
+
+      $people_access_groups = array();
+      if (isset($_POST['people_access_groups']) and is_array($_POST['people_access_groups']))
+      {
+        $people_access_groups = array_values(array_filter(
+          $_POST['people_access_groups'],
+          function($group_id) { return is_string($group_id) and preg_match('/^\d+$/', $group_id); }
+        ));
+      }
+
+      if ('groups' == $_POST['people_access'] and empty($people_access_groups))
+      {
+        $_POST['people_access'] = 'registered-users';
+      }
+
+      $_POST['people_access_groups'] = addslashes(serialize($people_access_groups));
 
       foreach( $main_checkboxes as $checkbox)
       {
@@ -250,10 +309,27 @@ if (isset($_POST['submit']))
       $_POST['picture_informations'] = addslashes(serialize($_POST['picture_informations']));
       break;
     }
+    case 'search' :
+    {
+      foreach( $filters_names_checkboxes as $checkbox)
+      {
+        if (empty($_POST['filters_views_box'][$checkbox])){
+          $_POST['filters_views'][$checkbox]['access'] = 'nobody';
+          $_POST['filters_views'][$checkbox]['default'] = false;
+        }
+        else{
+          $_POST['filters_views'][$checkbox]['default'] =
+            empty($_POST['filters_views'][$checkbox]['default'])? false : true;
+        }
+      }
+      $_POST['filters_views']['last_filters_conf'] =
+        empty($_POST['filters_views']['last_filters_conf'])? false : true;
+      $_POST['filters_views'] = addslashes(serialize($_POST['filters_views']));
+    }
   }
 
   // updating configuration if no error found
-  if (!in_array($page['section'], array('sizes', 'watermark')) and count($page['errors']) == 0)
+  if (!in_array($page['section'], array('sizes', 'watermark')) and count($page['errors']) == 0 and is_webmaster())
   {
     //echo '<pre>'; print_r($_POST); echo '</pre>';
     $result = pwg_query('SELECT param FROM '.CONFIG_TABLE);
@@ -279,7 +355,13 @@ WHERE param = \''.$row['param'].'\'
         pwg_query($query);
       }
     }
-    $page['infos'][] = l10n('Information data registered in database');
+    $template->assign(
+      array(
+        'save_success' => l10n('Your configuration settings are saved'),
+      )
+    );
+
+    pwg_activity('system', ACTIVITY_SYSTEM_CORE, 'config', array('config_section'=>$page['section']));
   }
 
   //------------------------------------------------------ $conf reinitialization
@@ -289,11 +371,19 @@ WHERE param = \''.$row['param'].'\'
 // restore default derivatives settings
 if ('sizes' == $page['section'] and isset($_GET['action']) and 'restore_settings' == $_GET['action'])
 {
-  ImageStdParams::set_and_save( ImageStdParams::get_default_sizes() );
-  pwg_query('DELETE FROM '.CONFIG_TABLE.' WHERE param = \'disabled_derivatives\'');
+  ImageStdParams::restore_default();
   clear_derivative_cache();
 
-  $page['infos'][] = l10n('Your configuration settings are saved');
+  // reset conf
+  load_conf_from_db();
+
+  $template->assign(
+    array(
+      'save_success' => l10n('Your configuration settings are saved'),
+    )
+  );
+  
+  pwg_activity('system', ACTIVITY_SYSTEM_CORE, 'config', array('config_section'=>$page['section'],'config_action'=>$_GET['action']));
 }
 
 //----------------------------------------------------- template initialization
@@ -322,6 +412,8 @@ switch ($page['section'])
 
     function order_by_is_local()
     {
+      $conf = array();
+      include(PHPWG_ROOT_PATH . 'include/config_default.inc.php');
       @include(PHPWG_ROOT_PATH. 'local/config/config.inc.php');
       if (isset($conf['local_dir_site']))
       {
@@ -345,7 +437,7 @@ switch ($page['section'])
     {
       $out = array();
       $order_by = trim($conf['order_by_inside_category']);
-      $order_by = str_replace('ORDER BY ', null, $order_by);
+      $order_by = str_replace('ORDER BY ', false, $order_by);
       $order_by = explode(', ', $order_by);
     }
 
@@ -363,6 +455,27 @@ switch ($page['section'])
         'mail_theme_options' => $mail_themes,
         'order_by' => $order_by,
         'order_by_options' => $sort_fields,
+        'email_admin_on_new_user' => 'none' != $conf['email_admin_on_new_user'],
+        'email_admin_on_new_user_filter' => in_array($conf['email_admin_on_new_user'], array('none', 'all')) ? 'all' : 'group',
+        'email_admin_on_new_user_filter_group' => preg_match('/^group:(\d+)$/', $conf['email_admin_on_new_user'], $matches) ? $matches[1] : -1,
+        'people_access' => $conf['people_access'] ?? 'nobody',
+        'people_access_groups' => safe_unserialize($conf['people_access_groups'] ?? array()),
+        )
+      );
+
+    // list of groups
+    $query = '
+    SELECT
+        id,
+        name
+      FROM `'.GROUPS_TABLE.'`
+    ;';
+    $groups = query2array($query, 'id', 'name');
+    natcasesort($groups);
+
+    $template->assign(
+      array(
+        'group_options' => $groups,
         )
       );
 
@@ -476,7 +589,7 @@ switch ($page['section'])
 
       // derivatives = multiple size
       $enabled = ImageStdParams::get_defined_type_map();
-      $disabled = @unserialize(@$conf['disabled_derivatives']);
+      $disabled = safe_unserialize(ImageStdParams::get_disabled_type_map());
       if ($disabled === false)
       {
         $disabled = array();
@@ -600,7 +713,22 @@ switch ($page['section'])
 
     break;
   }
+  case 'search':
+  {
+    $template->assign(
+      'search',
+        array(
+          'filters_views' => safe_unserialize($conf['filters_views']),
+          'filters_names' => $filters_names_checkboxes,
+        ),
+    );
+    $template->assign('SHOW_FILTER_RATINGS', $conf['rate']);
+    $template->assign('PEOPLE_ACCESS', $conf['people_access'] ?? 'nobody');
+  }
 }
+
+$template->assign('isWebmaster', (is_webmaster()) ? 1 : 0);
+$template->assign('ADMIN_PAGE_TITLE', l10n('Configuration'));
 
 //----------------------------------------------------------- sending html code
 $template->assign_var_from_handle('ADMIN_CONTENT', 'config');

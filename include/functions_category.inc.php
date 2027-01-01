@@ -581,7 +581,7 @@ FROM '.CATEGORIES_TABLE.' as c
  */
 function remove_computed_category(&$cats, $cat)
 {
-  if ( isset($cats[$cat['id_uppercat']]) )
+  if ( isset($cat['id_uppercat']) and isset($cats[$cat['id_uppercat']]) )
   {
     $parent = &$cats[ $cat['id_uppercat'] ];
     $parent['nb_categories']--;
@@ -591,7 +591,7 @@ function remove_computed_category(&$cats, $cat)
       $parent['count_images'] -= $cat['nb_images'];
       $parent['count_categories'] -= 1+$cat['count_categories'];
 
-      if ( !isset($cats[$parent['id_uppercat']]) )
+      if ( !isset($parent['id_uppercat']) or !isset($cats[$parent['id_uppercat']]) )
       {
         break;
       }
@@ -683,6 +683,7 @@ SELECT
     $query.= get_sql_condition_FandF(
       array(
         'forbidden_categories' => 'category_id',
+        'visible_categories' => 'category_id',
         ),
       "\n    AND"
       );
@@ -759,11 +760,11 @@ SELECT
   {
     $index_of_cat[ $cat['id'] ] = $idx;
     $cats[$idx]['LEVEL'] = substr_count($cat['global_rank'], '.') + 1;
+    $cats[$idx]['name'] = trigger_change('render_category_name', $cat['name'], $cat);
 
     // if the category is directly linked to the items, we add an URL + counter
     if (isset($common_cats[ $cat['id'] ]))
     {
-      $cats[$idx]['name'] = trigger_change('render_category_name', $cat['name'], $cat);
       $cats[$idx]['count_images'] = $common_cats[ $cat['id'] ]['counter'];
 
       $url_params = array();

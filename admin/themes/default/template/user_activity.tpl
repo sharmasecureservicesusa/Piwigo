@@ -13,15 +13,33 @@ var usersCache = new UsersCache({
   serverId: '{$CACHE_KEYS._hash}',
   rootUrl: '{$ROOT_URL}'
 });
+const nb_users = {$nb_users};
 
-usersCache.selectize(jQuery('[data-selectize=users]'));
-
-jQuery(".cancel-icon").click(function() {
-  jQuery(".user-selecter")[0].selectize.setValue(null);
-  return false;
-});
+const additional_filt_type = '{$ADDITIONAL_FILT.type}';
+const additional_filt_value = {if $ADDITIONAL_FILT.type} {$ADDITIONAL_FILT.value} {else} null {/if};
 
 const color_icons = ["icon-red", "icon-blue", "icon-yellow", "icon-purple", "icon-green"];
+var activity_page = 1;
+let current_page_offset = 0;
+let page_offsets = [0];
+let actual_page = 1;
+let end_page = false;
+let uid_filter;
+let action_filter;
+let object_filter;
+let date_min_filter = '{$ACTIVITY_DATES.min}';
+let date_max_filter = '{$ACTIVITY_DATES.max}';
+
+const date_min = '{$ACTIVITY_DATES.min}';
+const date_max = '{$ACTIVITY_DATES.max}';
+
+const page_ellipsis = '<span>...</span>'
+const page_item = '<a data-page="%d">%d</a>';
+var create_selecter = true;
+const users_key = "{"Users"|@translate}";
+
+const line_key = "{'%s line'|translate}";
+const lines_key = "{'%s lines'|translate}";
 
 {*<-- Translation keys -->*}
 
@@ -94,547 +112,126 @@ var actionInfos_tags_deleted = "{'%d tags deleted'|translate}";
 var actionInfos_tags_edited = "{'%d tags edited'|translate}";
 var actionInfos_tags_moved = "{'%d tags moved'|translate}";
 
-{*<-- Getting and Displaying Activities -->*}
-
-get_user_activity();
-
-function get_user_activity() {
-    $.ajax({
-        url: "ws.php?format=json&method=pwg.activity.getList",
-        type: "POST",
-        dataType: "json",
-        data: {
-            a: 1,
-            b: 2
-        },
-        success: (data) => {
-            /* console log to help debug */
-            {* console.log(data); *}
-
-            setCreationDate(data.result[data.result.length-1].date, data.result[0].date);
-            $(".loading").hide();
-            
-            data.result.forEach(line => {
-                lineConstructor(line);
-            });
-            displayLine(data);
-        }, 
-        error: (e) => {
-            console.log("ajax call failed");
-            console.log(e);
-        }
-
-    })
-}
-
-function lineConstructor(line) {
-    let newLine = $("#-1").clone();
-
-    newLine.removeClass("hide");
-
-    /* console log to help debug */
-    {* console.log(line); *}
-    newLine.attr("id", line.id);
-
-    var final_albumInfos;
-
-    {* Determines wich string need to be placed in the line constructed *}
-
-    if (line.counter > 1) {
-        // pluriel
-        switch (line.action) {
-            case "edit":
-            newLine.find(".action-type").addClass("icon-blue");
-            newLine.find(".user-pic").addClass(color_icons[line.user_id % 5]);
-            newLine.find(".action-icon").addClass("icon-pencil");
-
-            newLine.find(".action-name").html(actionType_edit);
-                switch (line.object) {
-                    case "user":
-                    final_albumInfos = actionInfos_users_edited.replace('%d', line.counter);
-                    newLine.find(".action-section").addClass("icon-user-1");
-    
-                    break;
-                    case "album":
-                    final_albumInfos = actionInfos_albums_edited.replace('%d', line.counter);
-                    newLine.find(".action-section").addClass("icon-folder-open");
-
-                    break;
-                    case "group":
-                    final_albumInfos = actionInfos_groups_edited.replace('%d', line.counter);
-                    newLine.find(".action-section").addClass("icon-users-1");
-
-                    break;
-                    case "photo":
-                    final_albumInfos = actionInfos_photos_edited.replace('%d', line.counter);
-                    newLine.find(".action-section").addClass("icon-picture");
-
-                    break;
-                    case "tag":
-                    final_albumInfos = actionInfos_tags_edited.replace('%d', line.counter);
-                    newLine.find(".action-section").addClass("icon-tags");
-
-                    break;
-                    default:
-                     final_albumInfos = line.counter + " " +line.object + " " + line.action;
-                    break;
-                }
-                
-            break;
-
-            case "add":
-            newLine.find(".action-type").addClass("icon-green");
-            newLine.find(".user-pic").addClass(color_icons[line.user_id % 5]);
-            newLine.find(".action-icon").addClass("icon-plus");
-
-            newLine.find(".action-name").html(actionType_add);
-                switch (line.object) {
-                    case "user":
-                    final_albumInfos = actionInfos_users_added.replace('%d', line.counter);
-                    newLine.find(".action-section").addClass("icon-user-1");
-
-                    break;
-                    case "album":
-                    final_albumInfos = actionInfos_albums_added.replace('%d', line.counter);
-                    newLine.find(".action-section").addClass("icon-folder-open");
-
-                    break;
-                    case "group":
-                    final_albumInfos = actionInfos_groups_added.replace('%d', line.counter);
-                    newLine.find(".action-section").addClass("icon-users-1");
-
-                    break;
-                    case "photo":
-                    final_albumInfos = actionInfos_photos_added.replace('%d', line.counter);
-                    newLine.find(".action-section").addClass("icon-picture");
-
-                    break;
-                    case "tag":
-                    final_albumInfos = actionInfos_tags_added.replace('%d', line.counter);
-                    newLine.find(".action-section").addClass("icon-tags");
-
-                    break;
-                    default:
-                     final_albumInfos = line.counter + " " +line.object + " " + line.action;
-                    break;
-                }
-
-            break;
-
-            case "delete":
-            newLine.find(".action-type").addClass("icon-red");
-            newLine.find(".user-pic").addClass(color_icons[line.user_id % 5]);
-            newLine.find(".action-icon").addClass("icon-trash-1");
-
-            newLine.find(".action-name").html(actionType_delete);
-                switch (line.object) {
-                    case "user":
-                    final_albumInfos = actionInfos_users_deleted.replace('%d', line.counter);
-                    newLine.find(".action-section").addClass("icon-user-1");
-
-                    break;
-                    case "album":
-                    final_albumInfos = actionInfos_albums_deleted.replace('%d', line.counter);
-                    newLine.find(".action-section").addClass("icon-folder-open");
-
-                    break;
-                    case "group":
-                    final_albumInfos = actionInfos_groups_deleted.replace('%d', line.counter);
-                    newLine.find(".action-section").addClass("icon-users-1");
-
-                    break;
-                    case "photo":
-                    final_albumInfos = actionInfos_photos_deleted.replace('%d', line.counter);
-                    newLine.find(".action-section").addClass("icon-picture");
-
-                    break;
-                    case "tag":
-                    final_albumInfos = actionInfos_tags_deleted.replace('%d', line.counter);
-                    newLine.find(".action-section").addClass("icon-tags");
-
-                    break;
-                    default:
-                     final_albumInfos = line.counter + " " +line.object + " " + line.action;
-                    break;
-                }
-
-            break;
-
-            case "move":
-            newLine.find(".action-type").addClass("icon-yellow");
-            newLine.find(".user-pic").addClass(color_icons[line.user_id % 5]);
-            newLine.find(".action-icon").addClass("icon-move");
-
-            newLine.find(".action-name").html(actionType_move);
-                switch (line.object) {
-                    case "album":
-                    final_albumInfos = actionInfos_albums_moved.replace('%d', line.counter);
-                    newLine.find(".action-section").addClass("icon-folder-open");
-
-                    break;
-                    case "group":
-                    final_albumInfos = actionInfos_groups_moved.replace('%d', line.counter);
-                    newLine.find(".action-section").addClass("icon-users-1");
-
-                    break;
-                    case "photo":
-                    final_albumInfos = actionInfos_photos_moved.replace('%d', line.counter);
-                    newLine.find(".action-section").addClass("icon-picture");
-
-                    break;
-                    case "tag":
-                    final_albumInfos = actionInfos_tags_moved.replace('%d', line.counter);
-                    newLine.find(".action-section").addClass("icon-tags");
-
-                    break;
-                    default:
-                     final_albumInfos = line.counter + " " +line.object + " " + line.action;
-                    break;
-                }
-
-            break;
-
-            case "login":
-            newLine.find(".action-type").addClass("icon-purple");
-            newLine.find(".user-pic").addClass(color_icons[line.user_id % 5]);
-            newLine.find(".action-icon").addClass("icon-key");
-            newLine.find(".action-section").addClass("icon-user-1");
-
-            newLine.find(".action-name").html(actionType_login);
-
-            console.log("userS Logged in");
-            final_albumInfos = actionInfos_users_logged_in.replace('%d', line.counter);
-
-            break;
-
-            case "logout":
-            newLine.find(".action-type").addClass("icon-purple");
-            newLine.find(".user-pic").addClass(color_icons[line.user_id % 5]);
-            newLine.find(".action-icon").addClass("icon-logout");
-            newLine.find(".action-section").addClass("icon-user-1");
-
-            newLine.find(".action-name").html(actionType_logout);
-
-            console.log("userS Logged in");
-            final_albumInfos = actionInfos_users_logged_out.replace('%d', line.counter);
-
-            break;
-
-            default:
-            newLine.find(".action-type").addClass("icon-purple");
-            newLine.find(".user-pic").addClass(color_icons[line.user_id % 5]);
-            break;
-        }
-    } else {
-        // singulier
-        switch (line.action) {
-            case "edit":
-            newLine.find(".action-type").addClass("icon-blue");
-            newLine.find(".user-pic").addClass(color_icons[line.user_id % 5]);
-            newLine.find(".action-icon").addClass("icon-pencil");
-
-            newLine.find(".action-name").html(actionType_edit);
-                switch (line.object) {
-                    case "user":
-                    final_albumInfos = actionInfos_user_edited.replace('%d', line.counter);
-                    newLine.find(".action-section").addClass("icon-user-1");
-
-                    break;
-                    case "album":
-                    final_albumInfos = actionInfos_album_edited.replace('%d', line.counter);
-                    newLine.find(".action-section").addClass("icon-folder-open");
-
-                    break;
-                    case "group":
-                    final_albumInfos = actionInfos_group_edited.replace('%d', line.counter);
-                    newLine.find(".action-section").addClass("icon-users-1");
-
-                    break;
-                    case "photo":
-                    final_albumInfos = actionInfos_photo_edited.replace('%d', line.counter);
-                    newLine.find(".action-section").addClass("icon-picture");
-
-                    break;
-                    case "tag":
-                    final_albumInfos = actionInfos_tag_edited.replace('%d', line.counter);
-                    newLine.find(".action-section").addClass("icon-tags");
-
-                    break;
-                    default:
-                     final_albumInfos = line.counter + " " +line.object + " " + line.action;
-                    break;
-                }
-
-            
-            break;
-            case "add":
-            newLine.find(".action-type").addClass("icon-green");
-            newLine.find(".user-pic").addClass(color_icons[line.user_id % 5]);
-            newLine.find(".action-icon").addClass("icon-plus");
-
-            newLine.find(".action-name").html(actionType_add);
-                switch (line.object) {
-                    case "user":
-                    final_albumInfos = actionInfos_user_added.replace('%d', line.counter);
-                    newLine.find(".action-section").addClass("icon-user-1");
-
-                    break;
-                    case "album":
-                    final_albumInfos = actionInfos_album_added.replace('%d', line.counter);
-                    newLine.find(".action-section").addClass("icon-folder-open");
-
-                    break;
-                    case "group":
-                    final_albumInfos = actionInfos_group_added.replace('%d', line.counter);
-                    newLine.find(".action-section").addClass("icon-users-1");
-
-                    break;
-                    case "photo":
-                    final_albumInfos = actionInfos_photo_added.replace('%d', line.counter);
-                    newLine.find(".action-section").addClass("icon-picture");
-
-                    break;
-                    case "tag":
-                    final_albumInfos = actionInfos_tag_added.replace('%d', line.counter);
-                    newLine.find(".action-section").addClass("icon-tags");
-
-                    break;
-                    default:
-                     final_albumInfos = line.counter + " " +line.object + " " + line.action;
-
-                    break;
-                }
-
-            break;
-            case "delete":
-            newLine.find(".action-type").addClass("icon-red");
-            newLine.find(".user-pic").addClass(color_icons[line.user_id % 5]);
-            newLine.find(".action-icon").addClass("icon-trash-1");
-
-            newLine.find(".action-name").html(actionType_delete);
-                switch (line.object) {
-                    case "user":
-                    final_albumInfos = actionInfos_user_deleted.replace('%d', line.counter);
-                    newLine.find(".action-section").addClass("icon-user-1");
-
-                    break;
-                    case "album":
-                    final_albumInfos = actionInfos_album_deleted.replace('%d', line.counter);
-                    newLine.find(".action-section").addClass("icon-folder-open");
-
-                    break;
-                    case "group":
-                    final_albumInfos = actionInfos_group_deleted.replace('%d', line.counter);
-                    newLine.find(".action-section").addClass("icon-users-1");
-
-                    break;
-                    case "photo":
-                    final_albumInfos = actionInfos_photo_deleted.replace('%d', line.counter);
-                    newLine.find(".action-section").addClass("icon-picture");
-
-                    break;
-                    case "tag":
-                    final_albumInfos = actionInfos_tag_deleted.replace('%d', line.counter);
-                    newLine.find(".action-section").addClass("icon-tags");
-
-                    break;
-                    default:
-                     final_albumInfos = line.counter + " " +line.object + " " + line.action;
-                    break;
-                }
-
-            break;
-            case "move":
-            newLine.find(".action-type").addClass("icon-yellow");
-            newLine.find(".user-pic").addClass(color_icons[line.user_id % 5]);
-            newLine.find(".action-icon").addClass("icon-move");
-
-            newLine.find(".action-name").html(actionType_move);
-                switch (line.object) {
-                    case "album":
-                    final_albumInfos = actionInfos_album_moved.replace('%d', line.counter);
-                    newLine.find(".action-section").addClass("icon-folder-open");
-
-                    break;
-                    case "group":
-                    final_albumInfos = actionInfos_group_moved.replace('%d', line.counter);
-                    newLine.find(".action-section").addClass("icon-users-1");
-
-                    break;
-                    case "photo":
-                    final_albumInfos = actionInfos_photo_moved.replace('%d', line.counter);
-                    newLine.find(".action-section").addClass("icon-picture");
-
-                    break;
-                    case "tag":
-                    final_albumInfos = actionInfos_tag_moved.replace('%d', line.counter);
-                    newLine.find(".action-section").addClass("icon-tags");
-
-                    break;
-                    default:
-                     final_albumInfos = line.counter + " " +line.object + " " + line.action;
-                    break;
-                }
-
-            break;
-            case "login":
-            newLine.find(".action-type").addClass("icon-purple");
-            newLine.find(".user-pic").addClass(color_icons[line.user_id % 5]);
-            newLine.find(".action-icon").addClass("icon-key");
-            newLine.find(".action-section").addClass("icon-user-1");
-
-            newLine.find(".action-name").html(actionType_login);
-
-            final_albumInfos = actionInfos_user_logged_in.replace('%d', line.counter);
-
-            break;
-            case "logout":
-            newLine.find(".action-type").addClass("icon-purple");
-            newLine.find(".user-pic").addClass(color_icons[line.user_id % 5]);
-            newLine.find(".action-icon").addClass("icon-logout");
-            newLine.find(".action-section").addClass("icon-user-1");
-
-            newLine.find(".action-name").html(actionType_logout);
-          
-            final_albumInfos = actionInfos_user_logged_out.replace('%d', line.counter);
-
-            break;
-
-            default:
-            newLine.find(".action-type").addClass("icon-purple");
-            newLine.find(".user-pic").addClass(color_icons[line.user_id % 5]);
-            break;
-        }
-    }
-
-    newLine.find(".action-infos-test").html(final_albumInfos);
-
-    /* Action_section */
-    newLine.find(".nb_items").html(line.counter);
-    
-    /* Date_section */
-    newLine.find(".date-day").html(line.date);
-    newLine.find(".date-hour").html(line.hour);
-
-    /* User _Section */
-    newLine.find(".user-pic").html(get_initials(line.username));
-    newLine.find(".user-name").html(line.username);
-
-    /* Detail_section */
-    newLine.find(".detail-item-1").html(line.ip_address);
-    newLine.find(".detail-item-1").attr("title", "IP");
-
-    if (line.detailsType == "script") {
-        newLine.find(".detail-item-2").html(line.details.script);
-        newLine.find(".detail-item-2").attr('title', 'Script');
-    } else if (line.detailsType == "method") {
-        newLine.find(".detail-item-2").html(line.details.method);
-        newLine.find(".detail-item-2").attr('title', 'API Method');
-    }   
-    
-    if (line.details.agent) {
-        newLine.find(".detail-item-3").html(line.details.agent);
-        newLine.find(".detail-item-3").attr('title', line.details.agent);
-    } else {
-        newLine.find(".detail-item-3").remove();
-    }
-
-    displayLine(newLine);
-}
-
-function displayLine(line) {
-    $(".tab").append(line);
-}
-
-function get_initials(username) {
-    let words = username.toUpperCase().split(" ");
-    let res = words[0][0];
-
-    if (words.length > 1 && words[1][0] !== undefined ) {
-        res += words[1][0];
-    }
-    return res;
-}
-
-function filterUsers(username) {
-    let lines =  $(".line");
-
-    showAllLines()
-    let resultLines = [];
-
-    for (let index = 1; index < lines.length; index++) {
-        
-        if (username != lines[index].children[2].children[1].innerHTML) {
-            $("#" + lines[index].id).hide();
-        } else  {
-            resultLines.push(lines[index].getElementsByClassName("date-day")[0].textContent)
-        }
-    }
-    setCreationDate((!resultLines[resultLines.length-1]) ? "{'N/A'|translate}" : resultLines[resultLines.length-1], (!resultLines[0]) ? "{'N/A'|translate}" : resultLines[0])
-}
-
-function showAllLines() {
-    let lines =  $(".line");
-    for (let index = 1; index < lines.length; index++) {
-        $("#" + lines[index].id).show();
-    }
-
-    $("#-1").hide();
-}
-
-function setCreationDate(startDate, endDate) {
-    $(".start-date").html(startDate)
-
-    $(".end-date").html(endDate)
-}
-
-$(document).ready(function () {
-
-    $('select').on('change', function (user) {
-        try {
-            filterUsers($(".selectize-input .item")[0].innerHTML);
-        } catch (error) {
-            showAllLines();
-            let lines =  $(".line");
-            let resultLines = [];
-            for (let index = 1; index < lines.length; index++) {
-                resultLines.push(lines[index].getElementsByClassName("date-day")[0].textContent)
-            }
-            setCreationDate((!resultLines[resultLines.length-1]) ? "-" : resultLines[resultLines.length-1], (!resultLines[0]) ? "-" : resultLines[0])
-        }
-    });
-});
-
 {/footer_script}
 
+{combine_script id='user_activity' load='async' require='jquery' path='admin/themes/default/js/user_activity.js'}
 <div class="container"> 
-
-    <div class="activity-header">
-        <div class="select-user">
-            <span class="select-user-title"> {'Selected user'|translate} </span>
-            
-            <select class="user-selecter" data-selectize="users" placeholder="{'none'|translate}"
-                single style="width:250px; height: 10px;"></select>
-            
-            <span class="icon-cancel cancel-icon"> </span>
-
+    <div>
+        <div class="activity-header">
+            <div class="user_activity_end_options">
+                <a class="download_csv tiptip" title="{'Download all activities'|translate}" href="admin.php?page=user_activity&type=download_logs"> 
+                    <i class="icon-download"> </i>
+                </a>
+                <div id="activityMoreFilters" class="activity-more-filters">
+                    <span class="icon-filter"></span>{'Filters'|@translate}
+                </div>
+            </div>
         </div>
-        <div class="acivity-time">
-            <span class="acivity-time-text"> {'Activity time from'|translate}</span>
-            <span class="start-date">
-                <span class="icon-spin6 animate-spin"></span>
-            </span>
-            <span class="acivity-time-text"> {'to'|translate}</span>
-            <span class="end-date">
-                <span class="icon-spin6 animate-spin"></span>
-            </span>
+        <div id="activityMoreFiltersContent" class="activity-more-filters-content">
+            <div class="activity-select">
+                <span class="activity-select"> {'User'|translate} </span>
+            
+                <select class="user-selecter" placeholder="---" single>
+                    <option value="none">
+                        <span class='username_filter'>---</span>
+                    </option>
+                    {foreach from=$ulist item=user}
+                        <option value="{$user.id}">
+                            <span class='username_filter'>{$user.username}</span>
+                            <span class='nb_lines_str'>
+                                {'(%d)'|translate:$user.nb_lines}
+                            </span>
+                        </option>
+                    {/foreach}
+                </select>
+            </div>
+
+            <div class="activity-select">
+                <span class="activity-select"> {'Action'|translate} </span>
+            
+                <select class="action-selecter" placeholder="---" single>
+                    <option value="none">
+                        <span class='action_filter'>---</span>
+                    </option>
+                    {foreach from=$ACTIONS item=action}
+                        <option value="{$action.value}">
+                            <span class='action_filter'>
+                                {ucfirst($action.object)|translate}
+                                /
+                                {if $action.action == 'delete'}
+                                    {'deletion'|translate : $action.object}
+                                {else}
+                                    {$action.action|translate}
+                                {/if}
+                                {' (%d)'|translate : $action.counter}
+                            </span>
+                        </option>
+                    {/foreach}
+                </select>
+            </div>
+            
+            <div class="activity-select">
+                <span class="activity-select">{'Start-Date'|translate}</span>
+                <input 
+                    class="activity-date-selecter"
+                    type="date"
+                    id="date_min_activity"
+                    value="{$ACTIVITY_DATES.min}"
+                    min="{$ACTIVITY_DATES.min}"
+                    max="{$ACTIVITY_DATES.max}"
+                />
+            </div>
+
+            <div class="activity-select">
+                <span class="activity-select">{'End-Date'|translate}</span>
+                <input 
+                    class="activity-date-selecter"
+                    type="date"
+                    id="date_max_activity"
+                    value="{$ACTIVITY_DATES.max}"
+                    min="{$ACTIVITY_DATES.min}"
+                    max="{$ACTIVITY_DATES.max}"
+                />
+            </div>
+
+            {if $ADDITIONAL_FILT.type}
+            <div class="additional-filters-section">
+                <div class="additional-filters-info">
+                    {'Additional filters'|translate}
+                </div>
+                <div class="additional-filters">
+                    <div class="activity-filter-container">
+                    {if $ADDITIONAL_FILT.type == 'photo'}
+                        <span class="icon-picture">{$ADDITIONAL_FILT.name}</span>
+                    {else if $ADDITIONAL_FILT.type == 'album'}
+                        <span class="icon-folder-open">{$ADDITIONAL_FILT.name}</span>
+                    {else}
+                        <span class="icon-group">{$ADDITIONAL_FILT.name}</span>
+                    {/if}
+                    </div>
+                </div>
+            </div>
+            {/if}
         </div>
-        <a class="download_csv tiptip" title="{'Download all activities'|translate}" href="ws.php?format=json&method=pwg.activity.downloadLog"> 
-            <i class="icon-download"> </i>
-        </a>
     </div>
 
+  <div class="pagination-container">
+      <div class="pagination-arrow left">
+        <span class="icon-left-open"></span>
+      </div>
+      <div class="pagination-item-container">
+      </div>
+      <div class="user-update-spinner icon-spin6 animate-spin"></div>
+      <div class="pagination-arrow rigth">
+        <span class="icon-left-open"></span>
+      </div>
+    </div>
 
+    <div class="activity-noresult">
+        {'No results'|translate}
+    </div>
+
+    
 
     <div class="tab-title">
         <div class="action-title">
@@ -738,7 +335,7 @@ $(document).ready(function () {
 
 .tab-title .action-title, 
 .line .action-section {
-    min-width: 310px;
+    min-width: 320px;
     max-width: 340px;
 }
 .tab-title .action-title {
@@ -747,7 +344,7 @@ $(document).ready(function () {
 
 .tab-title .date-title, 
 .line .date-section {
-    min-width: 240px;
+    min-width: 280px;
     max-width: 300px;
 }
 
@@ -842,31 +439,104 @@ $(document).ready(function () {
 .activity-header {
     display: flex;
     flex-direction: row;
-
-    align-items: center;
-
-    height: 100px;
     width: 100%;
 }
 
-.select-user span {
+div:has(> .activity-header) {
+    margin-bottom: 38px;
+}
+
+.activity-select span {
     font-size: 15px;
     font-weight: bold;
-
-    margin-right: 20px;
 }
 
-.acivity-time {
-    margin: 0 25px;
+.user-selecter, .action-selecter {
+    width: 230px;
+    margin-top: 10px;
 }
 
-.user-selecter {
-    width: 150px;
+.actions-filters{
+    margin-left: 25%;
 }
 
+.user_activity_end_options{
+    margin-left: auto;
+    display: flex;
+}
+
+.activity-noresult{
+    opacity: 0.3;
+    text-align: center;
+    font-weight: bold;
+    font-size: 32px;
+    display: none;
+}
+
+.activity-more-filters{
+    margin-left: 14px;
+    justify-content: center;
+    cursor: pointer;
+    padding: 10px;
+    text-align: center;
+    font-weight: bold;
+    width:70px;
+}
+
+.activity-more-filters.extend-padding{
+    padding-bottom: 10px;
+}
+
+.activity-more-filters, .activity-more-filters-content{
+    background-color: #F3F3F3;
+}
+
+.activity-more-filters-content{
+    display: flex;
+    position: relative;
+    flex-direction: row;
+    font-weight: normal;
+    padding : 23px 0px 22px 24px;
+    width: auto;
+}
+
+.activity-period-info{
+    margin-bottom : 30px;
+    font-weight: bold;
+}
+
+.additional-filters-section{
+    margin-left: 5%;
+}
+
+.additional-filters-info{
+    margin-bottom : 18px;
+    font-weight: bold;
+}
+
+.additional-filters{
+    display: flex;
+}
+
+.activity-filter-container span::before{
+    margin-right: 6px;
+}
+
+.activity-filter-container .icon-cancel{
+    margin-left: 5px;
+}
+
+.activity-date-selecter{
+    display: block;
+    height: 25.5px;
+    width: 130px;
+    margin-top: 10px;
+    font-size: 12px;
+    font-weight: bold;
+}
 
 /* Selectize */
-.selectize-control.single.user-selecter {
+.selectize-control.single.user-selecter, .selectize-control.single.action-selecter {
     height: 30px;
 }
 

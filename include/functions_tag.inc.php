@@ -37,48 +37,169 @@ function get_nb_available_tags()
  *
  * @return array [id, name, counter, url_name]
  */
-function get_available_tags()
+function get_available_tags($tag_ids=array())
 {
+  global $persistent_cache, $user;
+
+  // within a request, the full list is computed once (the menubar and the
+  // search filters may both need it)
+  static $tags_of_cache_key = array();
+
+  $use_persistent_cache = true;
+
   // we can find top fatter tags among reachable images
   $query = '
 SELECT tag_id, COUNT(DISTINCT(it.image_id)) AS counter
   FROM '.IMAGE_CATEGORY_TABLE.' ic
     INNER JOIN '.IMAGE_TAG_TABLE.' it
     ON ic.image_id=it.image_id
+  WHERE 1=1
   '.get_sql_condition_FandF(
     array(
       'forbidden_categories' => 'category_id',
       'visible_categories' => 'category_id',
       'visible_images' => 'ic.image_id'
       ),
-    ' WHERE '
-    ).'
+    ' AND '
+    );
+
+  if (is_array($tag_ids) and count($tag_ids) > 0)
+  {
+    $use_persistent_cache = false;
+
+    $query .= '
+    AND tag_id IN ('.implode(',', $tag_ids).')
+';
+  }
+
+  $query .= '
   GROUP BY tag_id
 ;';
-  $tag_counters = query2array($query, 'tag_id', 'counter');
+
+  if ($use_persistent_cache)
+  {
+    $cache_key = $persistent_cache->make_key(__FUNCTION__.$user['id'].$user['cache_update_time']);
+
+    if (isset($tags_of_cache_key[$cache_key]))
+    {
+      return $tags_of_cache_key[$cache_key];
+    }
+
+    if (!$persistent_cache->get($cache_key, $tag_counters))
+    {
+      $tag_counters = compute_available_tag_counters($query, $cache_key);
+    }
+  }
+  else
+  {
+    $tag_counters = query2array($query, 'tag_id', 'counter');
+  }
 
   if ( empty($tag_counters) )
   {
+    if ($use_persistent_cache)
+    {
+      $tags_of_cache_key[$cache_key] = array();
+    }
     return array();
   }
 
   $query = '
 SELECT *
   FROM '.TAGS_TABLE;
+
+  if (count($tag_counters) < 1000)
+  {
+    $query .= '
+  WHERE id IN ('.implode(',', array_keys($tag_counters)).')
+';
+  }
   $result = pwg_query($query);
 
   $tags = array();
   while ($row = pwg_db_fetch_assoc($result))
   {
-    $counter = intval(@$tag_counters[ $row['id'] ]);
-    if ( $counter )
+    if (isset($tag_counters[ $row['id'] ]))
     {
-      $row['counter'] = $counter;
+      $row['counter'] = intval($tag_counters[ $row['id'] ]);
+      $row['name_raw'] = $row['name'];
       $row['name'] = trigger_change('render_tag_name', $row['name'], $row);
       $tags[] = $row;
     }
   }
+
+  if ($use_persistent_cache)
+  {
+    $tags_of_cache_key[$cache_key] = $tags;
+  }
+
   return $tags;
+}
+
+/**
+ * Computes and stores in the persistent cache the tag counters of
+ * get_available_tags(), one request at a time for a given user.
+ *
+ * When the user cache has just been rebuilt, cache_update_time changes and
+ * many requests miss the persistent cache at the same time. Only one of them
+ * runs the query, the others wait for its result. They never use counters
+ * computed for a previous cache_update_time, since permissions may have
+ * changed.
+ *
+ * @since 17
+ * @param string $query
+ * @param string $cache_key
+ * @return array tag_id => counter
+ */
+function compute_available_tag_counters($query, $cache_key)
+{
+  global $persistent_cache, $user, $logger;
+
+  $token_name = 'available_tags-u'.$user['id'];
+  $logger_msg_prefix = '['.__FUNCTION__.'][user_id='.$user['id'].'] ';
+
+  $exec_id = pwg_unique_exec_begins($token_name);
+
+  if (false === $exec_id)
+  {
+    // another request is computing the same counters, wait for its result
+    // (at most 20 seconds, as for the user cache)
+    $waiting_start_time = get_moment();
+    for ($k = 0; $k < 80; $k++)
+    {
+      usleep(250000);
+
+      if ($persistent_cache->get($cache_key, $tag_counters))
+      {
+        $logger->info($logger_msg_prefix.'counters computed by another request, after waiting '.get_elapsed_time($waiting_start_time, get_moment()));
+        return $tag_counters;
+      }
+
+      if (!pwg_unique_exec_is_running($token_name))
+      {
+        break;
+      }
+    }
+
+    // the other request has failed or takes too long, compute them ourselves
+    $logger->info($logger_msg_prefix.'counters not available, computed by this request after waiting '.get_elapsed_time($waiting_start_time, get_moment()));
+    $tag_counters = query2array($query, 'tag_id', 'counter');
+    $persistent_cache->set($cache_key, $tag_counters);
+
+    return $tag_counters;
+  }
+
+  // another request may have stored the counters between our cache miss and
+  // getting the token
+  if (!$persistent_cache->get($cache_key, $tag_counters))
+  {
+    $tag_counters = query2array($query, 'tag_id', 'counter');
+    $persistent_cache->set($cache_key, $tag_counters);
+  }
+
+  pwg_unique_exec_ends($token_name, $exec_id);
+
+  return $tag_counters;
 }
 
 /**
@@ -96,6 +217,7 @@ SELECT *
   $tags = array();
   while ($row = pwg_db_fetch_assoc($result))
   {
+    $row['name_raw'] = $row['name'];
     $row['name'] = trigger_change('render_tag_name', $row['name'], $row);
     $tags[] = $row;
   }
@@ -182,6 +304,12 @@ function get_image_ids_for_tags($tag_ids, $mode='AND', $extra_images_where_sql='
     return array();
   }
 
+  // One join per tag: the database starts with the tag having the fewest images
+  // instead of reading all the images of all the tags. The number of joins is
+  // limited: above 61 tables, the query would fail.
+  $tag_ids = array_unique($tag_ids);
+  $use_joins = ('AND' == $mode and count($tag_ids) > 1 and count($tag_ids) <= 10);
+
   $query = '
 SELECT id
   FROM '.IMAGES_TABLE.' i ';
@@ -192,9 +320,22 @@ SELECT id
     INNER JOIN '.IMAGE_CATEGORY_TABLE.' ic ON id=ic.image_id';
   }
 
-  $query.= '
+  if ($use_joins)
+  {
+    foreach (array_values($tag_ids) as $idx => $tag_id)
+    {
+      $query.= '
+    INNER JOIN '.IMAGE_TAG_TABLE.' it'.$idx.' ON id=it'.$idx.'.image_id AND it'.$idx.'.tag_id='.$tag_id;
+    }
+    $query.= '
+    WHERE 1=1';
+  }
+  else
+  {
+    $query.= '
     INNER JOIN '.IMAGE_TAG_TABLE.' it ON id=it.image_id
     WHERE tag_id IN ('.implode(',', $tag_ids).')';
+  }
 
   if ($use_permissions)
   {
@@ -211,7 +352,7 @@ SELECT id
   $query.= (empty($extra_images_where_sql) ? '' : " \nAND (".$extra_images_where_sql.')').'
   GROUP BY id';
   
-  if ($mode=='AND' and count($tag_ids)>1)
+  if ('AND' == $mode and !$use_joins and count($tag_ids) > 1)
   {
     $query .= '
   HAVING COUNT(DISTINCT tag_id)='.count($tag_ids);

@@ -135,7 +135,7 @@ class Logger
         return;
       }
 
-      if (($this->_fileHandle = fopen($this->options['filePath'], 'a')) != false)
+      if (($this->_fileHandle = @fopen($this->options['filePath'], 'a')) != false)
       {
         $this->_logStatus = self::STATUS_LOG_OPEN;
       }
@@ -303,13 +303,26 @@ class Logger
    */
   public function write($line)
   {
-    $this->open();
-    if ($this->status() == self::STATUS_LOG_OPEN)
+    if (self::STATUS_OPEN_FAILED == $this->status())
     {
-      if (fwrite($this->_fileHandle, $line) === false)
+      return;
+    }
+
+    try
+    {
+      $this->open();
+
+      if (false === @fwrite($this->_fileHandle, $line))
       {
         throw new RuntimeException(self::$_messages['writefail']);
       }
+    }
+    catch (RuntimeException $e)
+    {
+      // a logging problem must not take down the page: stop logging for this
+      // request and leave a single trace in the PHP error log
+      $this->_logStatus = self::STATUS_OPEN_FAILED;
+      error_log('[Piwigo Logger] '.$this->options['directory'].': '.$e->getMessage());
     }
   }
 
@@ -340,11 +353,13 @@ class Logger
    */
   private function formatMessage($level, $message, $cat, $context)
   {
+    global $page;
+
     if (!empty($context))
     {
       $message.= "\n" . $this->indent($this->contextToString($context));
     }
-    $line = "[" . $this->getTimestamp() . "]\t[" . self::levelToCode($level) . "]\t";
+    $line = "[" . $this->getTimestamp() . '][exec='.($page['execution_uuid']??'unknown')."]\t[" . self::levelToCode($level) . "]\t";
     if ($cat != null)
     {
       $line.= "[" . $cat . "]\t";
@@ -364,7 +379,7 @@ class Logger
   {
     $originalTime = microtime(true);
     $micro = sprintf('%06d', ($originalTime - floor($originalTime)) * 1000000);
-    $date = new DateTime(date('Y-m-d H:i:s.'.$micro, $originalTime));
+    $date = new DateTime(date('Y-m-d H:i:s.'.$micro, intval($originalTime)));
     return $date->format($this->options['dateFormat']);
   }
 
